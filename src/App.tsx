@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, Gamepad2, Loader2, Sparkles, WandSparkles } from 'lucide-react';
+import { ExternalLink, Gamepad2, Loader2, Sparkles, Wand2 } from 'lucide-react';
 
 type GameSource = 'ai' | 'fallback';
 
@@ -128,7 +128,7 @@ function App() {
         <main className="mt-8 grid gap-8 lg:grid-cols-[1fr_1.2fr]">
           <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-6">
             <div className="mb-4 flex items-center gap-2 text-lg font-semibold">
-              <WandSparkles className="h-5 w-5 text-violet-300" />
+              <Wand2 className="h-5 w-5 text-violet-300" />
               Generate a new game
             </div>
 
