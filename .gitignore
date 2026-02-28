@@ -10,6 +10,7 @@ node_modules
 dist
 dist-ssr
 *.local
+generated-games/
 
 .vscode/*
 !.vscode/extensions.json
