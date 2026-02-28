@@ -672,7 +672,7 @@ function runPlatformerGame(canvas: HTMLCanvasElement, ctx: CanvasRenderingContex
   document.addEventListener('keyup', keyUp);
 
   function restart() {
-    player = { x: 60, y: H - 100, w: 28, h: 36, vy: 0, grounded: false };
+    player.x = 60; player.y = H - 100; player.vy = 0; player.grounded = false;
     camera.x = 0; score = 0; gameOver = false; generateLevel();
   }
 
