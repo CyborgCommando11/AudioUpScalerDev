@@ -345,6 +345,7 @@ function generateShooterGame(p: GameParams): string {
       e.y += e.speed;
       if (e.y > H) { enemies.splice(i, 1); continue; }
 
+      let destroyed = false;
       for (let j = bullets.length - 1; j >= 0; j--) {
         const b = bullets[j];
         if (b.x > e.x - e.w/2 && b.x < e.x + e.w/2 && b.y > e.y - e.h/2 && b.y < e.y + e.h/2) {
@@ -356,12 +357,13 @@ function generateShooterGame(p: GameParams): string {
             spawnParticles(e.x, e.y, 20, e.color);
             enemies.splice(i, 1);
             if (score > level * 100) level++;
+            destroyed = true;
           }
           break;
         }
       }
 
-      if (e && Math.abs(e.x - player.x) < (e.w + player.w)/2 && Math.abs(e.y - player.y) < (e.h + player.h)/2) {
+      if (!destroyed && Math.abs(e.x - player.x) < (e.w + player.w)/2 && Math.abs(e.y - player.y) < (e.h + player.h)/2) {
         gameOver = true;
         spawnParticles(player.x, player.y, 40, '${p.colors.primary}');
       }

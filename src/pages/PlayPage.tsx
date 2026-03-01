@@ -61,20 +61,26 @@ export default function PlayPage() {
     let animId = 0;
     const origRAF = window.requestAnimationFrame.bind(window);
     const origCAF = window.cancelAnimationFrame.bind(window);
-    const frames: number[] = [];
+    const origAEL = document.addEventListener.bind(document);
+    const trackedListeners: Array<[string, EventListenerOrEventListenerObject]> = [];
 
     window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
       const id = origRAF(cb);
-      frames.push(id);
       animId = id;
       return id;
     };
 
+    document.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      trackedListeners.push([type, listener]);
+      origAEL(type, listener, options);
+    }) as typeof document.addEventListener;
+
     cleanupRef.current = () => {
-      frames.forEach(f => origCAF(f));
       if (animId) origCAF(animId);
+      trackedListeners.forEach(([type, listener]) => document.removeEventListener(type, listener));
       window.requestAnimationFrame = origRAF;
       window.cancelAnimationFrame = origCAF;
+      document.addEventListener = origAEL;
     };
 
     if (gameId === 'snake') {
@@ -544,6 +550,7 @@ function runSpaceInvadersGame(canvas: HTMLCanvasElement, ctx: CanvasRenderingCon
         e.y += e.speed;
         if (e.y > H) { enemies.splice(i, 1); continue; }
 
+        let destroyed = false;
         for (let j = bullets.length - 1; j >= 0; j--) {
           const b = bullets[j];
           if (b.x > e.x - e.w / 2 && b.x < e.x + e.w / 2 && b.y > e.y - e.h / 2 && b.y < e.y + e.h / 2) {
@@ -555,12 +562,13 @@ function runSpaceInvadersGame(canvas: HTMLCanvasElement, ctx: CanvasRenderingCon
               spawnParticles(e.x, e.y, 20, e.color);
               enemies.splice(i, 1);
               if (score > level * 100) level++;
+              destroyed = true;
             }
             break;
           }
         }
 
-        if (enemies[i] && Math.abs(enemies[i].x - player.x) < (enemies[i].w + player.w) / 2 && Math.abs(enemies[i].y - player.y) < (enemies[i].h + player.h) / 2) {
+        if (!destroyed && Math.abs(e.x - player.x) < (e.w + player.w) / 2 && Math.abs(e.y - player.y) < (e.h + player.h) / 2) {
           gameOver = true;
           spawnParticles(player.x, player.y, 40, '#4fc3f7');
         }

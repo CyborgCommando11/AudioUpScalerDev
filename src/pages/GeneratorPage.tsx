@@ -43,6 +43,23 @@ export default function GeneratorPage() {
     canvas.width = 800;
     canvas.height = 500;
 
+    let animId = 0;
+    const origRAF = window.requestAnimationFrame.bind(window);
+    const origCAF = window.cancelAnimationFrame.bind(window);
+    const origAEL = document.addEventListener.bind(document);
+    const trackedListeners: Array<[string, EventListenerOrEventListenerObject]> = [];
+
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      const id = origRAF(cb);
+      animId = id;
+      return id;
+    };
+
+    document.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      trackedListeners.push([type, listener]);
+      origAEL(type, listener, options);
+    }) as typeof document.addEventListener;
+
     try {
       const fn = new Function('document', `
         const origGetElementById = document.getElementById.bind(document);
@@ -61,6 +78,11 @@ export default function GeneratorPage() {
     }
 
     return () => {
+      if (animId) origCAF(animId);
+      trackedListeners.forEach(([type, listener]) => document.removeEventListener(type, listener));
+      window.requestAnimationFrame = origRAF;
+      window.cancelAnimationFrame = origCAF;
+      document.addEventListener = origAEL;
       const ctx = canvas.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
