@@ -5,7 +5,7 @@ import { ProcessingOptions as ProcessingOptionsComponent } from './components/Pr
 import { ProcessingStatus } from './components/ProcessingStatus';
 import { ProcessingHistory } from './components/ProcessingHistory';
 import { processAudioFile } from './utils/ffmpeg';
-import { supabase } from './lib/supabase';
+import { hasSupabaseConfig, supabase } from './lib/supabase';
 import {
   AudioFile,
   ProcessingOptions,
@@ -34,6 +34,11 @@ function App() {
   }, []);
 
   const loadHistory = async () => {
+    if (!supabase) {
+      setHistory([]);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('processing_history')
       .select('*')
@@ -78,15 +83,17 @@ function App() {
         outputUrl: URL.createObjectURL(result.blob),
       });
 
-      await supabase.from('processing_history').insert({
-        original_filename: selectedFile.name,
-        output_filename: result.filename,
-        codec: options.codec,
-        bitrate: options.bitrate,
-        sample_rate: options.sampleRate,
-        channels: options.channels,
-        file_size: result.blob.size,
-      });
+      if (supabase) {
+        await supabase.from('processing_history').insert({
+          original_filename: selectedFile.name,
+          output_filename: result.filename,
+          codec: options.codec,
+          bitrate: options.bitrate,
+          sample_rate: options.sampleRate,
+          channels: options.channels,
+          file_size: result.blob.size,
+        });
+      }
 
       await loadHistory();
     } catch (error) {
@@ -171,7 +178,7 @@ function App() {
             </div>
           )}
 
-          {history.length > 0 && (
+          {hasSupabaseConfig && history.length > 0 && (
             <div className="bg-white rounded-xl shadow-lg p-8">
               <ProcessingHistory history={history} />
             </div>
