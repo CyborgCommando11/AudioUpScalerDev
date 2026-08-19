@@ -1,0 +1,192 @@
+import { useEffect, useMemo } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  Loader2,
+  Music4,
+  Trash2,
+  Waves,
+  X,
+} from 'lucide-react';
+import { Job, JobStatus } from '../types/audio';
+import { CODECS, LAYOUTS } from '../audio/codecs';
+import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
+import { ComparePlayer } from './ComparePlayer';
+import { Waveform } from './Waveform';
+
+interface JobCardProps {
+  job: Job;
+  onRemove: (id: string) => void;
+  onDownload: (job: Job) => void;
+}
+
+const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
+  queued: { label: 'Queued', className: 'border-white/15 bg-white/5 text-slate-300' },
+  analyzing: { label: 'Analysing', className: 'border-sky-400/30 bg-sky-400/10 text-sky-200' },
+  loading: { label: 'Loading engine', className: 'border-sky-400/30 bg-sky-400/10 text-sky-200' },
+  processing: {
+    label: 'Processing',
+    className: 'border-cyan-400/30 bg-cyan-400/10 text-cyan-200',
+  },
+  complete: {
+    label: 'Complete',
+    className: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
+  },
+  error: { label: 'Failed', className: 'border-rose-400/30 bg-rose-400/10 text-rose-200' },
+  cancelled: { label: 'Cancelled', className: 'border-white/15 bg-white/5 text-slate-400' },
+};
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</dt>
+      <dd className="truncate font-mono text-xs text-slate-200">{value}</dd>
+    </div>
+  );
+}
+
+export function JobCard({ job, onRemove, onDownload }: JobCardProps) {
+  const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
+
+  useEffect(() => () => URL.revokeObjectURL(originalUrl), [originalUrl]);
+
+  const status = STATUS_STYLES[job.status];
+  const busy = job.status === 'analyzing' || job.status === 'loading' || job.status === 'processing';
+  const codec = CODECS[job.options.codec];
+  const sizeDelta =
+    job.result && job.size > 0 ? job.result.blob.size / job.size : null;
+
+  return (
+    <article className="animate-fade-up panel overflow-hidden p-5">
+      <header className="flex items-start gap-3">
+        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 ring-1 ring-white/10">
+          {job.status === 'complete' ? (
+            <CheckCircle2 className="h-5 w-5 text-emerald-300" />
+          ) : job.status === 'error' ? (
+            <AlertCircle className="h-5 w-5 text-rose-300" />
+          ) : busy ? (
+            <Loader2 className="h-5 w-5 animate-spin text-cyan-300" />
+          ) : (
+            <Music4 className="h-5 w-5 text-slate-300" />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold text-slate-100" title={job.name}>
+            {job.name}
+          </h3>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+            <span>{formatBytes(job.size)}</span>
+            {job.analysis && (
+              <>
+                <span aria-hidden>•</span>
+                <span>{formatDuration(job.analysis.durationSeconds)}</span>
+                <span aria-hidden>•</span>
+                <span>{job.analysis.channels === 1 ? 'mono' : `${job.analysis.channels} ch`}</span>
+              </>
+            )}
+            <span aria-hidden>•</span>
+            <span>
+              → {codec.shortLabel} {LAYOUTS[job.options.layout].label}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <span className={`chip ${status.className}`}>{status.label}</span>
+          <button
+            type="button"
+            onClick={() => onRemove(job.id)}
+            aria-label={`Remove ${job.name}`}
+            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/10 hover:text-rose-300"
+          >
+            {job.status === 'complete' ? (
+              <Trash2 className="h-4 w-4" />
+            ) : (
+              <X className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {busy && (
+        <div className="mt-4">
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <span className="text-slate-400">{job.message}</span>
+            <span className="font-mono text-cyan-300">{job.progress}%</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              role="progressbar"
+              aria-valuenow={job.progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-400 transition-[width] duration-300"
+              style={{ width: `${Math.max(2, job.progress)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {job.status === 'queued' && job.analysis && (
+        <div className="mt-4">
+          <Waveform peaks={job.analysis.peaks} height={44} gradient={['#475569', '#64748b']} />
+        </div>
+      )}
+
+      {job.status === 'error' && job.error && (
+        <p className="mt-4 break-words rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-relaxed text-rose-100">
+          {job.error}
+        </p>
+      )}
+
+      {job.status === 'complete' && job.result && (
+        <div className="mt-4 space-y-4">
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat label="Output" value={formatBytes(job.result.blob.size)} />
+            <Stat
+              label="Size change"
+              value={sizeDelta ? `${sizeDelta.toFixed(1)}× source` : '—'}
+            />
+            <Stat label="Encode time" value={formatElapsed(job.result.elapsedMs)} />
+            <Stat
+              label="Source peak"
+              value={job.analysis ? formatDbfs(job.analysis.peakDbfs) : '—'}
+            />
+          </dl>
+
+          <ComparePlayer
+            originalUrl={originalUrl}
+            processedUrl={job.result.url}
+            originalPeaks={job.analysis?.peaks ?? []}
+            processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+              <Waves className="h-3.5 w-3.5 flex-shrink-0" />
+              <span className="truncate font-mono">{job.result.filename}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onDownload(job)}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+            >
+              <Download className="h-4 w-4" />
+              Download
+            </button>
+          </div>
+        </div>
+      )}
+
+      {job.status === 'cancelled' && (
+        <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
+          <Clock className="h-3.5 w-3.5" />
+          Cancelled before the encode finished.
+        </p>
+      )}
+    </article>
+  );
+}

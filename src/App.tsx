@@ -1,185 +1,279 @@
-import { useState, useEffect } from 'react';
-import { Music2, Radio } from 'lucide-react';
-import { AudioUploader } from './components/AudioUploader';
-import { ProcessingOptions as ProcessingOptionsComponent } from './components/ProcessingOptions';
-import { ProcessingStatus } from './components/ProcessingStatus';
-import { ProcessingHistory } from './components/ProcessingHistory';
-import { processAudioFile } from './utils/ffmpeg';
-import { supabase } from './lib/supabase';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AudioFile,
-  ProcessingOptions,
-  ProcessingStatus as ProcessingStatusType,
-  ProcessingHistory as ProcessingHistoryType,
-} from './types/audio';
+  AudioWaveform,
+  StopCircle,
+  Download,
+  Github,
+  Play,
+  Sparkles,
+  Trash2,
+  AlertTriangle,
+} from 'lucide-react';
+import { DropZone } from './components/DropZone';
+import { EngineBadge } from './components/EngineBadge';
+import { HistoryPanel } from './components/HistoryPanel';
+import { JobCard } from './components/JobCard';
+import { SettingsPanel } from './components/SettingsPanel';
+import { useJobQueue } from './hooks/useJobQueue';
+import { audioEngine, EngineInfo } from './audio/engine';
+import {
+  autoRepairOptions,
+  CODECS,
+  effectiveBitrateKbps,
+  LAYOUTS,
+  validateOptions,
+} from './audio/codecs';
+import { formatDuration } from './audio/format';
+import { createHistoryStore, HistoryMode } from './lib/history';
+import { loadSettings, saveSettings } from './lib/settings';
+import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
+
+function download(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function App() {
-  const [selectedFile, setSelectedFile] = useState<AudioFile | null>(null);
-  const [options, setOptions] = useState<ProcessingOptions>({
-    codec: 'flac',
-    bitrate: '1411k',
-    sampleRate: '96000',
-    channels: '7.1',
-  });
-  const [status, setStatus] = useState<ProcessingStatusType>({
-    status: 'idle',
-    progress: 0,
-    message: '',
-  });
-  const [outputBlob, setOutputBlob] = useState<Blob | null>(null);
-  const [history, setHistory] = useState<ProcessingHistoryType[]>([]);
+  const [options, setOptions] = useState<ProcessingOptions>(() => loadSettings());
+  const [engineInfo, setEngineInfo] = useState<EngineInfo>(() => audioEngine.getInfo());
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyMode, setHistoryMode] = useState<HistoryMode>('local');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const historyStore = useMemo(
+    () => createHistoryStore((reason) => setNotice(`Cloud history unavailable: ${reason}`)),
+    []
+  );
+
+  const refreshHistory = useCallback(async () => {
+    const entries = await historyStore.list(20);
+    setHistory(entries);
+    setHistoryMode(historyStore.mode);
+  }, [historyStore]);
+
+  const recordHistory = useCallback(
+    async (job: Job, result: JobResult) => {
+      await historyStore.add({
+        original_filename: job.name,
+        output_filename: result.filename,
+        codec: CODECS[job.options.codec].shortLabel,
+        bitrate: `${effectiveBitrateKbps(job.options)}k`,
+        sample_rate: String(job.options.sampleRate),
+        channels: LAYOUTS[job.options.layout].label,
+        file_size: result.blob.size,
+        preset: job.options.preset,
+        bit_depth: CODECS[job.options.codec].lossless ? job.options.bitDepth : null,
+        source_size: job.size,
+        duration_seconds: job.analysis?.durationSeconds ?? null,
+        normalized: job.options.normalize,
+      });
+      await refreshHistory();
+    },
+    [historyStore, refreshHistory]
+  );
+
+  const queue = useJobQueue({ options, onCompleted: recordHistory });
+
+  useEffect(() => audioEngine.subscribe(setEngineInfo), []);
+  useEffect(() => void refreshHistory(), [refreshHistory]);
+  useEffect(() => saveSettings(options), [options]);
 
   useEffect(() => {
-    loadHistory();
-  }, []);
+    if (!engineInfo.encoders) return;
+    setOptions((current) => {
+      const repaired = autoRepairOptions(current, engineInfo.encoders);
+      return repaired.codec === current.codec && repaired.layout === current.layout
+        ? current
+        : repaired;
+    });
+  }, [engineInfo.encoders]);
 
-  const loadHistory = async () => {
-    const { data, error } = await supabase
-      .from('processing_history')
-      .select('*')
-      .order('processed_at', { ascending: false })
-      .limit(10);
-
-    if (!error && data) {
-      setHistory(data);
-    }
-  };
-
-  const handleProcess = async () => {
-    if (!selectedFile) return;
-
-    try {
-      setStatus({
-        status: 'loading',
-        progress: 0,
-        message: 'Loading FFmpeg...',
-      });
-
-      setOutputBlob(null);
-
-      const result = await processAudioFile(
-        selectedFile.file,
-        options,
-        (progress) => {
-          setStatus({
-            status: 'processing',
-            progress,
-            message: 'Processing audio to 7.1 surround sound...',
-          });
-        }
-      );
-
-      setOutputBlob(result.blob);
-      setStatus({
-        status: 'complete',
-        progress: 100,
-        message: 'Processing complete!',
-        outputName: result.filename,
-        outputUrl: URL.createObjectURL(result.blob),
-      });
-
-      await supabase.from('processing_history').insert({
-        original_filename: selectedFile.name,
-        output_filename: result.filename,
-        codec: options.codec,
-        bitrate: options.bitrate,
-        sample_rate: options.sampleRate,
-        channels: options.channels,
-        file_size: result.blob.size,
-      });
-
-      await loadHistory();
-    } catch (error) {
-      console.error('Processing error:', error);
-      setStatus({
-        status: 'error',
-        progress: 0,
-        message: error instanceof Error ? error.message : 'An error occurred during processing',
-      });
-    }
-  };
-
-  const handleDownload = () => {
-    if (!outputBlob || !status.outputName) return;
-
-    const url = URL.createObjectURL(outputBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = status.outputName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleClear = () => {
-    setSelectedFile(null);
-    setStatus({ status: 'idle', progress: 0, message: '' });
-    setOutputBlob(null);
-  };
-
-  const isProcessing = status.status === 'loading' || status.status === 'processing';
+  const blockingIssues = validateOptions(options, engineInfo.encoders).filter(
+    (issue) => issue.level === 'error'
+  );
+  const completed = queue.jobs.filter((job) => job.status === 'complete');
+  const canProcess = queue.pendingCount > 0 && !queue.isProcessing && blockingIssues.length === 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100">
-      <div className="container mx-auto px-4 py-8 max-w-4xl">
-        <header className="text-center mb-12">
-          <div className="flex items-center justify-center space-x-3 mb-4">
-            <Radio className="w-12 h-12 text-blue-600" />
-            <h1 className="text-4xl font-bold text-gray-900">Audio Upscaler Pro</h1>
+    <div className="min-h-screen">
+      <div className="mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <header className="mb-10 flex flex-wrap items-start justify-between gap-6">
+          <div className="flex items-start gap-4">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-violet-500 shadow-lg shadow-cyan-500/20">
+              <AudioWaveform className="h-7 w-7 text-slate-950" />
+            </div>
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                Audio<span className="gradient-text">UpScaler</span>
+              </h1>
+              <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
+                Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
+                your browser. Nothing is uploaded anywhere.
+              </p>
+            </div>
           </div>
-          <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-            Transform your audio to lossless 7.1 surround sound with maximum bitrate and sample rate upscaling
-          </p>
+
+          <div className="flex flex-col items-end gap-2">
+            <EngineBadge info={engineInfo} />
+            <a
+              href="https://github.com/CyborgCommando11/AudioUpScaler"
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 text-xs text-slate-500 transition-colors hover:text-slate-300"
+            >
+              <Github className="h-3.5 w-3.5" />
+              Source
+            </a>
+          </div>
         </header>
 
-        <div className="space-y-8">
-          <div className="bg-white rounded-xl shadow-lg p-8">
-            <div className="flex items-center space-x-2 mb-6">
-              <Music2 className="w-6 h-6 text-blue-600" />
-              <h2 className="text-2xl font-bold text-gray-900">Upload Audio</h2>
-            </div>
-            <AudioUploader
-              onFileSelect={setSelectedFile}
-              selectedFile={selectedFile}
-              onClear={handleClear}
-              disabled={isProcessing}
+        {notice && (
+          <div className="mb-6 flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+            <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span className="flex-1">{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-xs font-medium underline underline-offset-2"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+          <div className="space-y-6">
+            <section className="panel p-6">
+              <DropZone onFiles={queue.addFiles} disabled={queue.isProcessing} />
+
+              {queue.jobs.length > 0 && (
+                <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-white/10 pt-5">
+                  {queue.isProcessing ? (
+                    <button
+                      type="button"
+                      onClick={queue.cancel}
+                      className="flex items-center gap-2 rounded-xl bg-rose-500/90 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500"
+                    >
+                      <StopCircle className="h-4 w-4" />
+                      Cancel
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={queue.processQueue}
+                      disabled={!canProcess}
+                      className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-transform enabled:hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Play className="h-4 w-4" />
+                      {queue.pendingCount > 0
+                        ? `Process ${queue.pendingCount} file${queue.pendingCount === 1 ? '' : 's'}`
+                        : 'Nothing queued'}
+                    </button>
+                  )}
+
+                  {completed.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        completed.forEach(
+                          (job, index) =>
+                            job.result &&
+                            setTimeout(
+                              () => download(job.result!.blob, job.result!.filename),
+                              index * 350
+                            )
+                        )
+                      }
+                      className="flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-white/30"
+                    >
+                      <Download className="h-4 w-4" />
+                      Download all ({completed.length})
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={queue.clearFinished}
+                    disabled={queue.isProcessing}
+                    className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-slate-400 transition-colors hover:border-white/25 hover:text-slate-200 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Clear finished
+                  </button>
+
+                  {queue.totalDurationSeconds > 0 && (
+                    <span className="ml-auto text-xs text-slate-500">
+                      {queue.jobs.length} file{queue.jobs.length === 1 ? '' : 's'} ·{' '}
+                      {formatDuration(queue.totalDurationSeconds)} total
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {queue.jobs.length === 0 ? (
+              <section className="panel flex flex-col items-center gap-3 px-6 py-14 text-center">
+                <Sparkles className="h-8 w-8 text-slate-600" />
+                <h2 className="text-lg font-semibold text-slate-300">The queue is empty</h2>
+                <p className="max-w-md text-sm leading-relaxed text-slate-500">
+                  Add one or more tracks to build a batch. Every file is decoded, upmixed and
+                  re-encoded locally with FFmpeg compiled to WebAssembly.
+                </p>
+              </section>
+            ) : (
+              <div className="space-y-4">
+                {queue.jobs.map((job) => (
+                  <JobCard
+                    key={job.id}
+                    job={job}
+                    onRemove={queue.removeJob}
+                    onDownload={(target) =>
+                      target.result && download(target.result.blob, target.result.filename)
+                    }
+                  />
+                ))}
+              </div>
+            )}
+
+            <HistoryPanel
+              entries={history}
+              mode={historyMode}
+              onClear={async () => {
+                await historyStore.clear();
+                await refreshHistory();
+              }}
+              onRemove={async (id) => {
+                await historyStore.remove(id);
+                await refreshHistory();
+              }}
             />
           </div>
 
-          {selectedFile && (
-            <div className="bg-white rounded-xl shadow-lg p-8">
-              <h2 className="text-2xl font-bold text-gray-900 mb-6">Processing Settings</h2>
-              <ProcessingOptionsComponent
+          <aside className="lg:sticky lg:top-8 lg:h-fit">
+            <section className="panel p-6">
+              <h2 className="mb-6 text-lg font-semibold text-slate-100">Render settings</h2>
+              <SettingsPanel
                 options={options}
                 onChange={setOptions}
-                disabled={isProcessing}
+                disabled={queue.isProcessing}
+                availableEncoders={engineInfo.encoders}
+                totalDurationSeconds={queue.totalDurationSeconds}
               />
-              <button
-                onClick={handleProcess}
-                disabled={isProcessing}
-                className="w-full mt-6 px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-lg font-semibold rounded-lg hover:from-blue-700 hover:to-indigo-700 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
-              >
-                {isProcessing ? 'Processing...' : 'Process to 7.1 Surround Sound'}
-              </button>
-            </div>
-          )}
-
-          {status.status !== 'idle' && (
-            <div className="bg-white rounded-xl shadow-lg p-8">
-              <ProcessingStatus status={status} onDownload={handleDownload} />
-            </div>
-          )}
-
-          {history.length > 0 && (
-            <div className="bg-white rounded-xl shadow-lg p-8">
-              <ProcessingHistory history={history} />
-            </div>
-          )}
+            </section>
+          </aside>
         </div>
 
-        <footer className="mt-12 text-center text-sm text-gray-500">
-          <p>Powered by FFmpeg WebAssembly • All processing happens in your browser</p>
+        <footer className="mt-12 border-t border-white/5 pt-6 text-center text-xs text-slate-600">
+          <p>
+            Powered by FFmpeg compiled to WebAssembly. Audio never leaves your device — only the
+            render metadata is stored in history.
+          </p>
         </footer>
       </div>
     </div>
