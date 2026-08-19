@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { scalePeaks } from '../audio/analyze';
 
 interface WaveformProps {
   peaks: number[];
@@ -8,6 +9,8 @@ interface WaveformProps {
   gradient?: [string, string];
   className?: string;
   label?: string;
+  /** Scales the loudest bar to full height so quiet material stays readable. */
+  normalise?: boolean;
 }
 
 export function Waveform({
@@ -17,8 +20,10 @@ export function Waveform({
   gradient = ['#22d3ee', '#a78bfa'],
   className = '',
   label,
+  normalise = true,
 }: WaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scaled = useMemo(() => scalePeaks(peaks, normalise), [peaks, normalise]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -35,19 +40,19 @@ export function Waveform({
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
 
-    if (peaks.length === 0) return;
+    if (scaled.length === 0) return;
 
     const fill = context.createLinearGradient(0, 0, width, 0);
     fill.addColorStop(0, gradient[0]);
     fill.addColorStop(1, gradient[1]);
 
-    const barWidth = Math.max(1, width / peaks.length - 1);
+    const barWidth = Math.max(1, width / scaled.length - 1);
     const middle = height / 2;
 
-    peaks.forEach((peak, index) => {
-      const x = (index / peaks.length) * width;
+    scaled.forEach((peak, index) => {
+      const x = (index / scaled.length) * width;
       const barHeight = Math.max(1.5, peak * (height - 4));
-      const played = position > 0 && index / peaks.length <= position;
+      const played = position > 0 && index / scaled.length <= position;
 
       context.fillStyle = fill;
       context.globalAlpha = played ? 1 : 0.55;
@@ -60,7 +65,7 @@ export function Waveform({
       context.fillStyle = 'rgba(255,255,255,0.85)';
       context.fillRect(position * width, 0, 1.5, height);
     }
-  }, [peaks, position, height, gradient]);
+  }, [scaled, position, height, gradient]);
 
   return (
     <div className={className}>

@@ -35,6 +35,19 @@ export function computePeaks(channels: Float32Array[], buckets: number): number[
   return peaks;
 }
 
+/**
+ * Scales peaks so the loudest bar fills the display. Quiet material would
+ * otherwise draw as an unreadable flat line.
+ */
+export function scalePeaks(peaks: number[], normalise = true): number[] {
+  if (!normalise || peaks.length === 0) return peaks;
+
+  const loudest = peaks.reduce((max, peak) => Math.max(max, peak), 0);
+  if (loudest <= 0.001 || loudest >= 0.999) return peaks;
+
+  return peaks.map((peak) => Math.min(1, peak / loudest));
+}
+
 export function computeRms(channels: Float32Array[]): number {
   if (channels.length === 0 || channels[0].length === 0) return 0;
 

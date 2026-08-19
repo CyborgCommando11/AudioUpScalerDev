@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computePeaks, computeRms, summarise, toDbfs } from './analyze';
+import { computePeaks, computeRms, scalePeaks, summarise, toDbfs } from './analyze';
 
 function ramp(length: number, amplitude = 1): Float32Array {
   return Float32Array.from({ length }, (_, index) => (index / (length - 1)) * amplitude);
@@ -42,6 +42,27 @@ describe('computePeaks', () => {
 
     expect(peaks).toHaveLength(8);
     expect(peaks.every((peak) => peak === 1)).toBe(true);
+  });
+});
+
+describe('scalePeaks', () => {
+  it('lifts quiet material so the loudest bar fills the display', () => {
+    expect(scalePeaks([0.05, 0.1, 0.025])).toEqual([0.5, 1, 0.25]);
+  });
+
+  it('leaves material that already peaks at full scale alone', () => {
+    const peaks = [0.2, 1, 0.5];
+    expect(scalePeaks(peaks)).toBe(peaks);
+  });
+
+  it('leaves silence alone instead of amplifying noise', () => {
+    const peaks = [0, 0.0005, 0];
+    expect(scalePeaks(peaks)).toBe(peaks);
+  });
+
+  it('can be disabled to show absolute levels', () => {
+    const peaks = [0.05, 0.1];
+    expect(scalePeaks(peaks, false)).toBe(peaks);
   });
 });
 
