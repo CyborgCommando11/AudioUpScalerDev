@@ -87,10 +87,6 @@ class AudioEngine {
     return this.info;
   }
 
-  getRecentLogs(): string[] {
-    return [...this.logLines];
-  }
-
   private setInfo(patch: Partial<EngineInfo>): void {
     this.info = { ...this.info, ...patch };
     this.listeners.forEach((listener) => listener(this.info));

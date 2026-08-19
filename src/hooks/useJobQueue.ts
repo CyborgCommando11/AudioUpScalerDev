@@ -177,12 +177,24 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
     audioEngine.cancel();
   }, []);
 
-  const retry = useCallback(
-    (id: string) => {
-      patchJob(id, { status: 'queued', progress: 0, message: 'Waiting in queue', error: undefined });
-    },
-    [patchJob]
-  );
+  const retry = useCallback((id: string) => {
+    setJobs((current) =>
+      current.map((job) => {
+        if (job.id !== id) return job;
+        if (job.result) URL.revokeObjectURL(job.result.url);
+
+        return {
+          ...job,
+          status: 'queued',
+          progress: 0,
+          message: 'Waiting in queue',
+          error: undefined,
+          result: undefined,
+          source: undefined,
+        };
+      })
+    );
+  }, []);
 
   useEffect(
     () => () => {

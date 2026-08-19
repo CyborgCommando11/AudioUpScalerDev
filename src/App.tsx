@@ -233,6 +233,7 @@ function App() {
                     key={job.id}
                     job={job}
                     onRemove={queue.removeJob}
+                    onRetry={queue.retry}
                     onDownload={(target) =>
                       target.result && download(target.result.blob, target.result.filename)
                     }

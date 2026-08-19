@@ -1,17 +1,19 @@
 import { useEffect, useMemo } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Clock,
   Download,
   Loader2,
   Music4,
+  RotateCcw,
   Trash2,
   Waves,
   X,
 } from 'lucide-react';
 import { Job, JobStatus } from '../types/audio';
-import { CODECS, LAYOUTS } from '../audio/codecs';
+import { CODECS, formatSampleRate, LAYOUTS } from '../audio/codecs';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
 import { ComparePlayer } from './ComparePlayer';
 import { Waveform } from './Waveform';
@@ -20,6 +22,7 @@ interface JobCardProps {
   job: Job;
   onRemove: (id: string) => void;
   onDownload: (job: Job) => void;
+  onRetry: (id: string) => void;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -38,6 +41,19 @@ const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
   cancelled: { label: 'Cancelled', className: 'border-white/15 bg-white/5 text-slate-400' },
 };
 
+function RetryButton({ id, onRetry }: { id: string; onRetry: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onRetry(id)}
+      className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200"
+    >
+      <RotateCcw className="h-3.5 w-3.5" />
+      Return to queue
+    </button>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
@@ -47,7 +63,37 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function JobCard({ job, onRemove, onDownload }: JobCardProps) {
+/** Reports what FFmpeg actually read against what it was asked to write. */
+function ConversionSummary({ job }: { job: Job }) {
+  if (!job.source) return null;
+
+  const target = CODECS[job.options.codec];
+  const quality = target.lossless
+    ? `${job.options.bitDepth}-bit`
+    : `${job.options.bitrateKbps} kbps`;
+
+  const from = [
+    formatSampleRate(job.source.sampleRate),
+    job.source.layout,
+    job.source.codec.toUpperCase(),
+  ].join(' · ');
+
+  const to = [
+    formatSampleRate(job.options.sampleRate),
+    job.options.layout === 'stereo' ? 'stereo' : job.options.layout,
+    `${quality} ${target.shortLabel}`,
+  ].join(' · ');
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+      <span className="font-mono text-[11px] text-slate-400">{from}</span>
+      <ArrowRight className="h-3.5 w-3.5 flex-shrink-0 text-slate-600" aria-label="upscaled to" />
+      <span className="font-mono text-[11px] text-cyan-200">{to}</span>
+    </div>
+  );
+}
+
+export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
   useEffect(() => () => URL.revokeObjectURL(originalUrl), [originalUrl]);
@@ -136,14 +182,21 @@ export function JobCard({ job, onRemove, onDownload }: JobCardProps) {
         </div>
       )}
 
-      {job.status === 'error' && job.error && (
-        <p className="mt-4 break-words rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-relaxed text-rose-100">
-          {job.error}
-        </p>
+      {job.status === 'error' && (
+        <div className="mt-4 space-y-3">
+          {job.error && (
+            <p className="break-words rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-relaxed text-rose-100">
+              {job.error}
+            </p>
+          )}
+          <RetryButton id={job.id} onRetry={onRetry} />
+        </div>
       )}
 
       {job.status === 'complete' && job.result && (
         <div className="mt-4 space-y-4">
+          <ConversionSummary job={job} />
+
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Output" value={formatBytes(job.result.blob.size)} />
             <Stat
@@ -182,10 +235,13 @@ export function JobCard({ job, onRemove, onDownload }: JobCardProps) {
       )}
 
       {job.status === 'cancelled' && (
-        <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
-          <Clock className="h-3.5 w-3.5" />
-          Cancelled before the encode finished.
-        </p>
+        <div className="mt-4 space-y-3">
+          <p className="flex items-center gap-2 text-xs text-slate-400">
+            <Clock className="h-3.5 w-3.5" />
+            Cancelled before the encode finished.
+          </p>
+          <RetryButton id={job.id} onRetry={onRetry} />
+        </div>
       )}
     </article>
   );

@@ -1,7 +1,8 @@
 import { Cloud, HardDrive, History, Trash2 } from 'lucide-react';
 import { HistoryEntry } from '../types/audio';
 import { HistoryMode } from '../lib/history';
-import { formatBytes, formatRelativeTime } from '../audio/format';
+import { UPMIX_PRESETS } from '../audio/codecs';
+import { formatBytes, formatDuration, formatRelativeTime } from '../audio/format';
 
 interface HistoryPanelProps {
   entries: HistoryEntry[];
@@ -21,6 +22,19 @@ function badgeValue(entry: HistoryEntry, key: (typeof BADGES)[number]['key']): s
   if (key === 'codec') return entry.codec.toUpperCase();
   if (key === 'sample_rate') return `${Number(entry.sample_rate) / 1000} kHz`;
   return String(entry[key]);
+}
+
+/** The render details worth reading at a glance, skipping anything unrecorded. */
+function describeRender(entry: HistoryEntry): string[] {
+  const details: string[] = [];
+
+  const preset = entry.preset ? UPMIX_PRESETS[entry.preset as keyof typeof UPMIX_PRESETS] : null;
+  if (preset) details.push(preset.label);
+  if (entry.bit_depth) details.push(`${entry.bit_depth}-bit`);
+  if (entry.duration_seconds) details.push(formatDuration(entry.duration_seconds));
+  if (entry.normalized) details.push('normalised');
+
+  return details;
 }
 
 export function HistoryPanel({ entries, mode, onClear, onRemove }: HistoryPanelProps) {
@@ -86,6 +100,12 @@ export function HistoryPanel({ entries, mode, onClear, onRemove }: HistoryPanelP
                     </span>
                   ))}
                 </div>
+
+                {describeRender(entry).length > 0 && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    {describeRender(entry).join(' · ')}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-shrink-0 flex-col items-end gap-1">
