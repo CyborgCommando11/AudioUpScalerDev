@@ -1,4 +1,5 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { toBlobURL } from '@ffmpeg/util';
 import { ProcessingOptions } from '../types/audio';
 import { buildOutputFilename, CODECS } from './codecs';
 import {
@@ -8,24 +9,21 @@ import {
   simplifyOptions,
 } from './command';
 
-const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
+const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/';
 
 /**
  * Core files are copied into `public/ffmpeg` by `scripts/setup-ffmpeg-core.mjs`
  * so the app works offline; the CDN is only a fallback.
  */
-function localCoreUrls(): { coreURL: string; wasmURL: string } {
-  const base = `${import.meta.env.BASE_URL ?? '/'}ffmpeg/`.replace(/\/{2,}/g, '/');
-  return { coreURL: `${base}ffmpeg-core.js`, wasmURL: `${base}ffmpeg-core.wasm` };
+function localCoreBase(): string {
+  return new URL(`${import.meta.env.BASE_URL ?? '/'}ffmpeg/`, window.location.href).href;
 }
 
-async function isReachable(url: string): Promise<boolean> {
-  try {
-    const response = await fetch(url, { method: 'HEAD' });
-    return response.ok;
-  } catch {
-    return false;
-  }
+/** ffmpeg.wasm rejects with bare strings, which lose their message when re-thrown. */
+function toError(value: unknown, fallback: string): Error {
+  if (value instanceof Error) return value;
+  if (typeof value === 'string' && value.length > 0) return new Error(value);
+  return new Error(fallback);
 }
 
 export type EngineState = 'idle' | 'loading' | 'ready' | 'error';
@@ -56,6 +54,14 @@ export class CancelledError extends Error {
   constructor() {
     super('Processing cancelled');
     this.name = 'CancelledError';
+  }
+}
+
+/** FFmpeg ran but rejected the job; the core itself is still healthy. */
+export class EncodeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EncodeError';
   }
 }
 
@@ -103,21 +109,27 @@ class AudioEngine {
     this.setInfo({ state: 'loading', error: undefined });
 
     this.loadPromise = (async () => {
-      const local = localCoreUrls();
-      const useLocal = await isReachable(local.coreURL);
-      const urls = useLocal
-        ? local
-        : { coreURL: `${CDN_BASE}/ffmpeg-core.js`, wasmURL: `${CDN_BASE}/ffmpeg-core.wasm` };
+      let ffmpeg: FFmpeg;
+      let source: 'local' | 'cdn' = 'local';
 
-      const ffmpeg = new FFmpeg();
-      ffmpeg.on('log', ({ message }) => this.pushLog(message));
-
-      await ffmpeg.load(urls);
+      try {
+        ffmpeg = await this.createInstance(localCoreBase());
+      } catch (localError) {
+        try {
+          ffmpeg = await this.createInstance(CDN_BASE);
+          source = 'cdn';
+        } catch {
+          throw toError(localError, 'Failed to load the FFmpeg core');
+        }
+      }
 
       this.ffmpeg = ffmpeg;
-      this.setInfo({ state: 'ready', source: useLocal ? 'local' : 'cdn' });
 
-      void this.probeEncoders();
+      // Probed before the engine is announced as ready so a render can never
+      // run an `-encoders` command concurrently with an encode.
+      const encoders = await this.probeEncoders(ffmpeg);
+      this.setInfo({ state: 'ready', source, encoders });
+
       return ffmpeg;
     })();
 
@@ -127,41 +139,60 @@ class AudioEngine {
       this.loadPromise = null;
       this.setInfo({
         state: 'error',
-        error: error instanceof Error ? error.message : 'Failed to load the FFmpeg core',
+        error: toError(error, 'Failed to load the FFmpeg core').message,
       });
       throw error;
     }
   }
 
-  /** Asks the loaded core which encoders it was compiled with. */
-  private async probeEncoders(): Promise<void> {
-    if (!this.ffmpeg || this.running) return;
+  /**
+   * The core script is handed over as a blob URL because Vite's dev client
+   * rewrites root-relative dynamic imports inside the ffmpeg worker, which
+   * would otherwise request the public asset with an `?import` query.
+   */
+  private async createInstance(base: string): Promise<FFmpeg> {
+    const coreURL = await toBlobURL(new URL('ffmpeg-core.js', base).href, 'text/javascript');
+    const wasmURL = new URL('ffmpeg-core.wasm', base).href;
 
+    const ffmpeg = new FFmpeg();
+    ffmpeg.on('log', ({ message }) => this.pushLog(message));
+
+    await ffmpeg.load({ coreURL, wasmURL });
+    return ffmpeg;
+  }
+
+  /** Asks the loaded core which encoders it was compiled with. */
+  private async probeEncoders(ffmpeg: FFmpeg): Promise<string[] | null> {
     const captured: string[] = [];
-    const previous = this.activeLogHandler;
-    this.activeLogHandler = (line) => {
-      captured.push(line);
-      previous?.(line);
-    };
+    this.activeLogHandler = (line) => captured.push(line);
 
     try {
-      await this.ffmpeg.exec(['-hide_banner', '-encoders']);
+      await ffmpeg.exec(['-hide_banner', '-encoders']);
       const encoders = parseEncoderList(captured.join('\n'));
-      if (encoders.length > 0) this.setInfo({ encoders });
+      return encoders.length > 0 ? encoders : null;
     } catch {
-      // Capability probing is best-effort: keep the static codec table.
+      // Capability probing is best-effort: fall back to the static codec table.
+      return null;
     } finally {
-      this.activeLogHandler = previous;
+      this.activeLogHandler = null;
     }
+  }
+
+  private dispose(): void {
+    try {
+      this.ffmpeg?.terminate();
+    } catch {
+      // Already gone.
+    }
+    this.ffmpeg = null;
+    this.loadPromise = null;
+    this.setInfo({ state: 'idle', source: null });
   }
 
   cancel(): void {
     if (!this.running) return;
     this.cancelled = true;
-    this.ffmpeg?.terminate();
-    this.ffmpeg = null;
-    this.loadPromise = null;
-    this.setInfo({ state: 'idle', source: null });
+    this.dispose();
   }
 
   async run(
@@ -208,7 +239,7 @@ class AudioEngine {
       }
 
       if (this.cancelled) throw new CancelledError();
-      if (code !== 0) throw new Error(this.describeFailure(code));
+      if (code !== 0) throw new EncodeError(this.describeFailure(code));
 
       const data = await ffmpeg.readFile(outputName);
       if (typeof data === 'string') throw new Error('FFmpeg returned text instead of audio data');
@@ -227,7 +258,14 @@ class AudioEngine {
       };
     } catch (error) {
       if (this.cancelled) throw new CancelledError();
-      throw error;
+      if (error instanceof EncodeError) throw error;
+
+      // A WebAssembly trap leaves the core unusable, so drop it and let the
+      // next render start from a freshly loaded instance.
+      this.dispose();
+      throw new Error(
+        `${toError(error, 'FFmpeg crashed while rendering this file').message}. The engine has been reloaded.`
+      );
     } finally {
       this.running = false;
       this.activeLogHandler = null;
