@@ -1,4 +1,4 @@
-import { Cloud, HardDrive, History, Trash2 } from 'lucide-react';
+import { Cloud, Download, HardDrive, History, Trash2 } from 'lucide-react';
 import { HistoryEntry } from '../types/audio';
 import { HistoryMode } from '../lib/history';
 import { UPMIX_PRESETS } from '../audio/codecs';
@@ -9,6 +9,9 @@ interface HistoryPanelProps {
   mode: HistoryMode;
   onClear: () => void;
   onRemove: (id: string) => void;
+  /** Entries whose rendered audio is still held on disk. */
+  downloadableIds?: Set<string>;
+  onDownload?: (id: string) => void;
 }
 
 const BADGES = [
@@ -37,7 +40,14 @@ function describeRender(entry: HistoryEntry): string[] {
   return details;
 }
 
-export function HistoryPanel({ entries, mode, onClear, onRemove }: HistoryPanelProps) {
+export function HistoryPanel({
+  entries,
+  mode,
+  onClear,
+  onRemove,
+  downloadableIds,
+  onDownload,
+}: HistoryPanelProps) {
   return (
     <section className="panel p-6">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -115,14 +125,26 @@ export function HistoryPanel({ entries, mode, onClear, onRemove }: HistoryPanelP
                 <span className="text-[11px] text-slate-500">
                   {formatRelativeTime(entry.processed_at)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onRemove(entry.id)}
-                  aria-label={`Delete history entry for ${entry.original_filename}`}
-                  className="mt-1 rounded-md p-1 text-slate-600 opacity-0 transition-all hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="mt-1 flex items-center gap-1">
+                  {downloadableIds?.has(entry.id) && onDownload && (
+                    <button
+                      type="button"
+                      onClick={() => onDownload(entry.id)}
+                      aria-label={`Download ${entry.output_filename}`}
+                      className="rounded-md p-1 text-slate-500 transition-colors hover:text-emerald-300"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemove(entry.id)}
+                    aria-label={`Delete history entry for ${entry.original_filename}`}
+                    className="rounded-md p-1 text-slate-600 opacity-0 transition-all hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </li>
           ))}

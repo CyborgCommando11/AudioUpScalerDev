@@ -25,6 +25,7 @@ import {
 } from './audio/codecs';
 import { formatDuration } from './audio/format';
 import { createHistoryStore, HistoryMode } from './lib/history';
+import { RenderStore } from './lib/renderStore';
 import { loadSettings, saveSettings } from './lib/settings';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
 
@@ -44,22 +45,25 @@ function App() {
   const [engineInfo, setEngineInfo] = useState<EngineInfo>(() => audioEngine.getInfo());
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyMode, setHistoryMode] = useState<HistoryMode>('local');
+  const [storedRenders, setStoredRenders] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState<string | null>(null);
 
   const historyStore = useMemo(
     () => createHistoryStore((reason) => setNotice(`Cloud history unavailable: ${reason}`)),
     []
   );
+  const renderStore = useMemo(() => new RenderStore(), []);
 
   const refreshHistory = useCallback(async () => {
-    const entries = await historyStore.list(20);
+    const [entries, stored] = await Promise.all([historyStore.list(20), renderStore.ids()]);
     setHistory(entries);
     setHistoryMode(historyStore.mode);
-  }, [historyStore]);
+    setStoredRenders(stored);
+  }, [historyStore, renderStore]);
 
   const recordHistory = useCallback(
     async (job: Job, result: JobResult) => {
-      await historyStore.add({
+      const entry = await historyStore.add({
         original_filename: job.name,
         output_filename: result.filename,
         codec: CODECS[job.options.codec].shortLabel,
@@ -73,9 +77,21 @@ function App() {
         duration_seconds: job.analysis?.durationSeconds ?? null,
         normalized: job.options.normalize,
       });
+
+      await renderStore.put({ id: entry.id, filename: result.filename, blob: result.blob });
+
       await refreshHistory();
     },
-    [historyStore, refreshHistory]
+    [historyStore, refreshHistory, renderStore]
+  );
+
+  const downloadFromHistory = useCallback(
+    async (id: string) => {
+      const record = await renderStore.get(id);
+      if (record) download(record.blob, record.filename);
+      else setNotice('That render is no longer stored in this browser.');
+    },
+    [renderStore]
   );
 
   const queue = useJobQueue({ options, onCompleted: recordHistory });
@@ -245,12 +261,14 @@ function App() {
             <HistoryPanel
               entries={history}
               mode={historyMode}
+              downloadableIds={storedRenders}
+              onDownload={downloadFromHistory}
               onClear={async () => {
-                await historyStore.clear();
+                await Promise.all([historyStore.clear(), renderStore.clear()]);
                 await refreshHistory();
               }}
               onRemove={async (id) => {
-                await historyStore.remove(id);
+                await Promise.all([historyStore.remove(id), renderStore.remove(id)]);
                 await refreshHistory();
               }}
             />
@@ -264,7 +282,7 @@ function App() {
                 onChange={(patch) => setOptions((current) => ({ ...current, ...patch }))}
                 disabled={queue.isProcessing}
                 availableEncoders={engineInfo.encoders}
-                totalDurationSeconds={queue.totalDurationSeconds}
+                totalDurationSeconds={queue.plannedDurationSeconds}
               />
             </section>
           </aside>

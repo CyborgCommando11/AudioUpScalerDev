@@ -18,7 +18,7 @@ A browser-only audio upmixer: React + TypeScript + Vite, with FFmpeg compiled to
 
 - `src/audio/` is pure logic with no React imports: the codec/layout capability tables, filter graph and argument construction, log parsing, Web Audio analysis and formatting. Most tests live here. Prefer adding logic here over inside components.
 - `src/components/` and `src/hooks/` hold the UI and the batch queue.
-- `src/lib/` holds persistence: the optional Supabase client, the history stores and the persisted settings.
+- `src/lib/` holds persistence: the optional Supabase client, the history stores, the IndexedDB render store and the persisted settings.
 
 Keep Supabase optional. The app must boot and process audio with no environment variables set; history falls back to `localStorage`.
 
@@ -51,3 +51,5 @@ Watch the browser console during these runs. Engine failures are caught and show
 - **Encoder availability is probed at runtime**, before the engine reports ready, so it cannot race a render. Codec entries in `src/audio/codecs.ts` must use the encoder name FFmpeg actually reports (`pcm_s24le`, not `pcm`).
 - **Not every registered encoder works.** `libopus` is present in the wasm core but traps on every encode, so it is deliberately not offered.
 - **Settings changes are emitted as patches**, never whole option objects, so two edits in the same tick cannot clobber each other.
+- **Rendered audio is stored as an `ArrayBuffer`, not a `Blob`.** IndexedDB Blob support has been patchy across browsers, and `fake-indexeddb` cannot clone a Blob at all, so buffers keep both the browser and the tests honest.
+- **`AudioAnalysis.sampleRate` is the decode rate, not the file's rate.** The Web Audio API resamples to the output device on decode, so the real rate comes from FFmpeg's report of the input stream. Do not display the decoded value.

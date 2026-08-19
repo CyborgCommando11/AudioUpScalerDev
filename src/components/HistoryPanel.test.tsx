@@ -82,6 +82,33 @@ describe('HistoryPanel', () => {
     expect(screen.getByRole('button', { name: 'Clear all' })).toBeInTheDocument();
   });
 
+  it('offers a download only for renders still held on disk', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+
+    render(
+      <HistoryPanel
+        entries={[entry({ id: 'kept' }), entry({ id: 'evicted', original_filename: 'gone.mp3' })]}
+        mode="local"
+        onClear={vi.fn()}
+        onRemove={vi.fn()}
+        downloadableIds={new Set(['kept'])}
+        onDownload={onDownload}
+      />
+    );
+
+    const downloads = screen.getAllByRole('button', { name: /^Download / });
+    expect(downloads).toHaveLength(1);
+
+    await user.click(downloads[0]);
+    expect(onDownload).toHaveBeenCalledWith('kept');
+  });
+
+  it('hides downloads entirely when nothing is stored', () => {
+    render(<HistoryPanel entries={[entry()]} mode="local" onClear={vi.fn()} onRemove={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
+  });
+
   it('removes a single entry on request', async () => {
     const user = userEvent.setup();
     const onRemove = vi.fn();

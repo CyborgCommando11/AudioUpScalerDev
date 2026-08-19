@@ -8,6 +8,9 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC, Opus and MP3.
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
 - **A/B preview player** that switches between the original and the render without losing the playhead, drawn over a waveform generated from the decoded audio.
+- **Per-channel meter** showing the peak level of every rendered channel, which is the clearest evidence that a surround field was synthesised rather than copied — the centre sits below the fronts and the low-passed LFE sits well below both.
+- **Preview renders** limited to the first 15, 30 or 60 seconds, so spatial settings can be auditioned on a long track without encoding all of it.
+- **Renders kept on disk** in IndexedDB, so entries in the history panel stay downloadable after a reload, with the oldest evicted once the store passes 512 MB.
 - **Runtime capability probing** — the app asks the loaded FFmpeg build which encoders it actually has and disables the rest instead of failing mid-render.
 - **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
 - **Format validation with one-click fixes**: incompatible combinations (ALAC at 7.1, 192 kHz AAC, surround MP3) are caught before encoding starts and can be repaired from the warning itself.
@@ -81,6 +84,8 @@ cp .env.example .env
 
 Without these the app stores history in `localStorage` and shows a "This browser" badge. Apply the SQL in `supabase/migrations/` to create the `processing_history` table and its policies.
 
+Only render metadata is ever sent to Supabase. The audio itself stays on the device, in IndexedDB, and is never uploaded.
+
 ## Scripts
 
 | Script | Purpose |
@@ -109,9 +114,10 @@ src/
   hooks/
     useJobQueue.ts  Sequential batch processing and job state
   lib/
-    supabase.ts   Optional client
-    history.ts    Local, Supabase and fallback history stores
-    settings.ts   Persisted, validated render settings
+    supabase.ts    Optional client
+    history.ts     Local, Supabase and fallback history stores
+    renderStore.ts IndexedDB storage for rendered audio, with eviction
+    settings.ts    Persisted, validated render settings
 ```
 
 `src/audio` holds pure logic with no React dependency, which is what the majority of the test suite exercises.
