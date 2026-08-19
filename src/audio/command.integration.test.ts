@@ -1,0 +1,186 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildFFmpegArgs } from './command';
+import { DEFAULT_OPTIONS } from './codecs';
+import { ProcessingOptions } from '../types/audio';
+
+/**
+ * Runs the generated argument lists through a real FFmpeg binary so filter
+ * graph mistakes are caught without a browser. Skipped where FFmpeg is absent.
+ */
+function hasFFmpeg(): boolean {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface ProbedStream {
+  codec_name: string;
+  channels: number;
+  channel_layout?: string;
+  sample_rate: string;
+}
+
+const base = (patch: Partial<ProcessingOptions> = {}): ProcessingOptions => ({
+  ...DEFAULT_OPTIONS,
+  ...patch,
+});
+
+describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
+  let workDir: string;
+  let input: string;
+
+  beforeAll(() => {
+    workDir = mkdtempSync(join(tmpdir(), 'upscaler-'));
+    input = join(workDir, 'source.wav');
+
+    execFileSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=2:sample_rate=44100',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=660:duration=2:sample_rate=44100',
+        '-filter_complex',
+        '[0:a][1:a]join=inputs=2:channel_layout=stereo[a]',
+        '-map',
+        '[a]',
+        '-c:a',
+        'pcm_s16le',
+        input,
+      ],
+      { stdio: 'pipe' }
+    );
+  });
+
+  afterAll(() => rmSync(workDir, { recursive: true, force: true }));
+
+  function encode(name: string, options: ProcessingOptions): ProbedStream {
+    const output = join(workDir, name);
+    execFileSync('ffmpeg', buildFFmpegArgs(input, output, options), { stdio: 'pipe' });
+
+    const probe = execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'a:0',
+      '-show_entries',
+      'stream=codec_name,channels,channel_layout,sample_rate',
+      '-of',
+      'json',
+      output,
+    ]).toString();
+
+    return JSON.parse(probe).streams[0] as ProbedStream;
+  }
+
+  it('renders cinematic 7.1 FLAC at 96 kHz', () => {
+    const stream = encode('cinematic.flac', base());
+
+    expect(stream.codec_name).toBe('flac');
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+    expect(stream.sample_rate).toBe('96000');
+  });
+
+  it('renders matrix 5.1 FLAC at 48 kHz / 16-bit', () => {
+    const stream = encode(
+      'matrix.flac',
+      base({ preset: 'matrix', layout: '5.1', sampleRate: 48000, bitDepth: 16 })
+    );
+
+    expect(stream.channels).toBe(6);
+    expect(stream.channel_layout).toBe('5.1');
+    expect(stream.sample_rate).toBe('48000');
+  });
+
+  it('renders direct 7.1 24-bit WAV', () => {
+    const stream = encode(
+      'direct.wav',
+      base({ codec: 'wav', preset: 'direct', bitDepth: 24, sampleRate: 48000 })
+    );
+
+    expect(stream.codec_name).toBe('pcm_s24le');
+    expect(stream.channels).toBe(8);
+  });
+
+  it('renders 5.1 ALAC', () => {
+    const stream = encode('alac.m4a', base({ codec: 'alac', layout: '5.1', sampleRate: 48000 }));
+
+    expect(stream.codec_name).toBe('alac');
+    expect(stream.channels).toBe(6);
+  });
+
+  it('renders 7.1 AAC', () => {
+    const stream = encode('surround.m4a', base({ codec: 'aac', sampleRate: 48000 }));
+
+    expect(stream.codec_name).toBe('aac');
+    expect(stream.channels).toBe(8);
+  });
+
+  it('renders multichannel Opus at its fixed 48 kHz rate', () => {
+    const stream = encode('surround.opus', base({ codec: 'opus', sampleRate: 48000 }));
+
+    expect(stream.codec_name).toBe('opus');
+    expect(stream.channels).toBe(8);
+    expect(stream.sample_rate).toBe('48000');
+  });
+
+  it('renders normalised stereo MP3 at the requested rate', () => {
+    const stream = encode(
+      'normalised.mp3',
+      base({ codec: 'mp3', layout: 'stereo', sampleRate: 44100, normalize: true })
+    );
+
+    expect(stream.codec_name).toBe('mp3');
+    expect(stream.channels).toBe(2);
+    expect(stream.sample_rate).toBe('44100');
+  });
+
+  it('keeps the centre channel quieter than the fronts in a matrix render', () => {
+    const output = join(workDir, 'levels.wav');
+    execFileSync(
+      'ffmpeg',
+      buildFFmpegArgs(
+        input,
+        output,
+        base({ codec: 'wav', preset: 'matrix', bitDepth: 16, sampleRate: 48000 })
+      ),
+      { stdio: 'pipe' }
+    );
+
+    // astats prints a peak level for every channel on stderr.
+    const stats = spawnSync('ffmpeg', [
+      '-hide_banner',
+      '-i',
+      output,
+      '-af',
+      'astats=metadata=1',
+      '-f',
+      'null',
+      '-',
+    ])
+      .stderr.toString()
+      .split('\n');
+
+    const peaks = stats
+      .filter((line) => line.includes('Peak level dB'))
+      .map((line) => Number(line.split(':')[1]));
+
+    // FL, FR, FC, LFE, BL, BR, SL, SR followed by the overall summary.
+    expect(peaks.length).toBeGreaterThanOrEqual(8);
+    expect(peaks[2]).toBeLessThan(peaks[0]);
+  });
+});

@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildFFmpegArgs,
+  buildFilterGraph,
+  parseEncoderList,
+  parseSourceStream,
+  parseTimeFromLog,
+  simplifyOptions,
+} from './command';
+import { DEFAULT_OPTIONS } from './codecs';
+import { ProcessingOptions } from '../types/audio';
+
+const base = (patch: Partial<ProcessingOptions> = {}): ProcessingOptions => ({
+  ...DEFAULT_OPTIONS,
+  ...patch,
+});
+
+describe('buildFilterGraph', () => {
+  it('builds a multi-branch graph for the cinematic preset', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic', layout: '7.1' }));
+
+    expect(graph.kind).toBe('filter_complex');
+    expect(graph.outLabel).toBe('[aout]');
+    expect(graph.value).toContain('asplit=4');
+    expect(graph.value).toContain('lowpass=f=110');
+    expect(graph.value).toContain('join=inputs=5:channel_layout=7.1');
+  });
+
+  it('halves the delay on the side pair so it sits in front of the rears', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic', surroundDelayMs: 20 }));
+
+    expect(graph.value).toContain('adelay=20|20:all=1[back]');
+    expect(graph.value).toContain('adelay=10|10:all=1[side]');
+  });
+
+  it('drops the side branch for a 5.1 target', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic', layout: '5.1' }));
+
+    expect(graph.value).toContain('join=inputs=4:channel_layout=5.1');
+    expect(graph.value).not.toContain('[side]');
+  });
+
+  it('uses a single pan matrix for the matrix preset', () => {
+    const graph = buildFilterGraph(base({ preset: 'matrix', layout: '7.1' }));
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toContain('pan=7.1|');
+    expect(graph.value).toContain('BL=0.6*c0-0.6*c1');
+    expect(graph.value).toContain('SR=0.6*c1-0.6*c0');
+  });
+
+  it('duplicates the front pair for the direct preset and leaves the LFE silent', () => {
+    const graph = buildFilterGraph(base({ preset: 'direct', layout: '7.1' }));
+
+    expect(graph.value).toContain('BL=c0');
+    expect(graph.value).toContain('SR=c1');
+    expect(graph.value).toContain('LFE=0*c0');
+  });
+
+  it('skips upmixing entirely for a stereo target', () => {
+    const graph = buildFilterGraph(base({ layout: 'stereo' }));
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toBe('aformat=channel_layouts=stereo');
+  });
+
+  it('inserts loudnorm before the upmix when normalising', () => {
+    const graph = buildFilterGraph(base({ preset: 'matrix', normalize: true, targetLufs: -16 }));
+
+    expect(graph.value).toContain('loudnorm=I=-16:TP=-1.5:LRA=11');
+    expect(graph.value.indexOf('loudnorm')).toBeLessThan(graph.value.indexOf('pan='));
+  });
+});
+
+describe('buildFFmpegArgs', () => {
+  it('maps the complex graph output and sets the encoder for FLAC', () => {
+    const args = buildFFmpegArgs('in.mp3', 'out.flac', base());
+
+    expect(args).toContain('-filter_complex');
+    expect(args.slice(args.indexOf('-map'))).toContain('[aout]');
+    expect(args.join(' ')).toContain('-c:a flac -compression_level 8 -sample_fmt s32');
+    expect(args.join(' ')).toContain('-ar 96000');
+    expect(args.join(' ')).toContain('-ac 8');
+    expect(args[args.length - 1]).toBe('out.flac');
+  });
+
+  it('selects only the first audio stream when using a linear chain', () => {
+    const args = buildFFmpegArgs('in.mp3', 'out.flac', base({ preset: 'matrix' }));
+
+    expect(args).toContain('-af');
+    expect(args.slice(args.indexOf('-map'))).toContain('0:a:0');
+  });
+
+  it('picks the PCM encoder that matches the requested bit depth', () => {
+    expect(buildFFmpegArgs('a', 'b.wav', base({ codec: 'wav', bitDepth: 24 }))).toContain(
+      'pcm_s24le'
+    );
+    expect(buildFFmpegArgs('a', 'b.wav', base({ codec: 'wav', bitDepth: 32 }))).toContain(
+      'pcm_s32le'
+    );
+    expect(buildFFmpegArgs('a', 'b.wav', base({ codec: 'wav', bitDepth: 16 }))).toContain(
+      'pcm_s16le'
+    );
+  });
+
+  it('uses planar sample formats for ALAC', () => {
+    expect(buildFFmpegArgs('a', 'b.m4a', base({ codec: 'alac', layout: '5.1' }))).toContain('s32p');
+  });
+
+  it('adds the surround mapping family for multichannel Opus only', () => {
+    const surround = buildFFmpegArgs('a', 'b.opus', base({ codec: 'opus', layout: '7.1' }));
+    const stereo = buildFFmpegArgs('a', 'b.opus', base({ codec: 'opus', layout: 'stereo' }));
+
+    expect(surround).toContain('-mapping_family');
+    expect(stereo).not.toContain('-mapping_family');
+  });
+
+  it('passes the target bitrate for lossy encoders', () => {
+    const args = buildFFmpegArgs('a', 'b.m4a', base({ codec: 'aac', bitrateKbps: 512 }));
+    expect(args.join(' ')).toContain('-c:a aac -b:a 512k');
+  });
+});
+
+describe('simplifyOptions', () => {
+  it('downgrades the cinematic preset to the single-pass matrix', () => {
+    expect(simplifyOptions(base({ preset: 'cinematic' })).preset).toBe('matrix');
+  });
+
+  it('returns the same object when there is nothing to simplify', () => {
+    const options = base({ preset: 'matrix' });
+    expect(simplifyOptions(options)).toBe(options);
+  });
+});
+
+describe('parseTimeFromLog', () => {
+  it('reads the elapsed media time from a progress line', () => {
+    expect(parseTimeFromLog('size=  512kB time=00:01:23.45 bitrate=1536.0kbits/s')).toBeCloseTo(
+      83.45
+    );
+  });
+
+  it('handles hours and padded output', () => {
+    expect(parseTimeFromLog('time=01:00:00.00')).toBe(3600);
+  });
+
+  it('returns null for unrelated lines', () => {
+    expect(parseTimeFromLog('Press [q] to stop')).toBeNull();
+  });
+});
+
+describe('parseSourceStream', () => {
+  it('reads codec, rate, layout and bitrate from an input stream line', () => {
+    expect(
+      parseSourceStream('  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 320 kb/s')
+    ).toEqual({ codec: 'mp3', sampleRate: 44100, layout: 'stereo', bitrateKbps: 320 });
+  });
+
+  it('handles decorated codec names and missing bitrates', () => {
+    expect(
+      parseSourceStream(
+        '  Stream #0:0(und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, 5.1, fltp'
+      )
+    ).toEqual({ codec: 'aac', sampleRate: 48000, layout: '5.1', bitrateKbps: null });
+  });
+
+  it('ignores video stream lines', () => {
+    expect(parseSourceStream('  Stream #0:1: Video: mjpeg, yuvj420p(pc), 500x500')).toBeNull();
+  });
+});
+
+describe('parseEncoderList', () => {
+  const output = [
+    'Encoders:',
+    ' V..... = Video',
+    ' A..... = Audio',
+    ' ------',
+    ' A....D flac                 FLAC (Free Lossless Audio Codec)',
+    ' A....D alac                 ALAC (Apple Lossless Audio Codec)',
+    ' A..X.. libmp3lame           libmp3lame MP3 (codec mp3)',
+    ' V....D libx264              libx264 H.264',
+  ].join('\n');
+
+  it('collects every encoder name after the table header', () => {
+    expect(parseEncoderList(output)).toEqual(['flac', 'alac', 'libmp3lame', 'libx264']);
+  });
+
+  it('returns nothing when the output is not an encoder table', () => {
+    expect(parseEncoderList('ffmpeg version 6.0\nbuilt with emcc')).toEqual([]);
+  });
+});
