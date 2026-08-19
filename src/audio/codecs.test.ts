@@ -8,6 +8,7 @@ import {
   estimateOutputBytes,
   formatSampleRate,
   losslessBitrateKbps,
+  resolveEncoder,
   validateOptions,
 } from './codecs';
 import { ProcessingOptions } from '../types/audio';
@@ -43,8 +44,8 @@ describe('validateOptions', () => {
     expect(rateIssue?.fix).toEqual({ sampleRate: 96000 });
   });
 
-  it('pins Opus to 48 kHz', () => {
-    const issues = validateOptions(base({ codec: 'opus', sampleRate: 44100 }));
+  it('caps MP3 at 48 kHz', () => {
+    const issues = validateOptions(base({ codec: 'mp3', layout: 'stereo', sampleRate: 192000 }));
     expect(issues.find((issue) => issue.field === 'sampleRate')?.fix).toEqual({
       sampleRate: 48000,
     });
@@ -63,8 +64,21 @@ describe('validateOptions', () => {
     expect(warning?.fix).toBeUndefined();
   });
 
+  it('checks the PCM encoder that matches the chosen bit depth', () => {
+    const available = ['pcm_s16le', 'pcm_s24le'];
+
+    expect(validateOptions(base({ codec: 'wav', bitDepth: 24 }), available)).toEqual([]);
+    expect(
+      validateOptions(base({ codec: 'wav', bitDepth: 32 }), available).map((issue) => issue.field)
+    ).toContain('codec');
+  });
+
   it('flags encoders missing from the running FFmpeg build', () => {
-    const issues = validateOptions(base({ codec: 'opus' }), ['flac', 'aac', 'pcm_s24le']);
+    const issues = validateOptions(base({ codec: 'alac', layout: '5.1' }), [
+      'flac',
+      'aac',
+      'pcm_s24le',
+    ]);
     const codecIssue = issues.find((issue) => issue.field === 'codec');
 
     expect(codecIssue?.level).toBe('error');
@@ -97,6 +111,19 @@ describe('autoRepairOptions', () => {
   it('swaps to an available encoder when the chosen one is missing', () => {
     const repaired = autoRepairOptions(base({ codec: 'flac' }), ['pcm_s24le', 'aac']);
     expect(CODECS[repaired.codec].encoder).toMatch(/pcm|aac/);
+  });
+});
+
+describe('resolveEncoder', () => {
+  it('maps each PCM bit depth to its own encoder', () => {
+    expect(resolveEncoder(base({ codec: 'wav', bitDepth: 16 }))).toBe('pcm_s16le');
+    expect(resolveEncoder(base({ codec: 'wav', bitDepth: 24 }))).toBe('pcm_s24le');
+    expect(resolveEncoder(base({ codec: 'wav', bitDepth: 32 }))).toBe('pcm_s32le');
+  });
+
+  it('uses the declared encoder for every other codec', () => {
+    expect(resolveEncoder(base({ codec: 'mp3' }))).toBe('libmp3lame');
+    expect(resolveEncoder(base({ codec: 'alac' }))).toBe('alac');
   });
 });
 

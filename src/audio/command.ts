@@ -1,5 +1,5 @@
 import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
-import { CODECS, LAYOUTS } from './codecs';
+import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
 
 export interface FilterGraph {
   /** `af` is a linear chain, `filter_complex` needs an explicit output label. */
@@ -137,22 +137,10 @@ function encoderArgs(options: ProcessingOptions): string[] {
       ];
     case 'alac':
       return ['-c:a', 'alac', '-sample_fmt', options.bitDepth >= 24 ? 's32p' : 's16p'];
-    case 'wav': {
-      const encoder =
-        options.bitDepth === 32
-          ? 'pcm_s32le'
-          : options.bitDepth === 24
-            ? 'pcm_s24le'
-            : 'pcm_s16le';
-      return ['-c:a', encoder];
-    }
+    case 'wav':
+      return ['-c:a', resolveEncoder(options)];
     case 'aac':
       return ['-c:a', 'aac', '-b:a', `${options.bitrateKbps}k`];
-    case 'opus': {
-      const args = ['-c:a', 'libopus', '-b:a', `${options.bitrateKbps}k`, '-vbr', 'on'];
-      if (LAYOUTS[options.layout].channels > 2) args.push('-mapping_family', '1');
-      return args;
-    }
     case 'mp3':
       return ['-c:a', 'libmp3lame', '-b:a', `${options.bitrateKbps}k`];
     default:

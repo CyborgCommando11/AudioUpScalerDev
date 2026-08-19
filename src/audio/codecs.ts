@@ -78,7 +78,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     shortLabel: 'WAV',
     description: 'Uncompressed studio master. Largest files, zero decode cost.',
     lossless: true,
-    encoder: 'pcm',
+    encoder: 'pcm_s24le',
     extension: '.wav',
     mimeType: 'audio/wav',
     layouts: ['stereo', '5.1', '7.1'],
@@ -100,20 +100,6 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     bitDepths: null,
     bitratesKbps: [128, 192, 256, 320, 512, 768],
   },
-  opus: {
-    id: 'opus',
-    label: 'Opus — Modern low-latency codec',
-    shortLabel: 'Opus',
-    description: 'Best quality per bit. Always encodes at 48 kHz.',
-    lossless: false,
-    encoder: 'libopus',
-    extension: '.opus',
-    mimeType: 'audio/ogg',
-    layouts: ['stereo', '5.1', '7.1'],
-    sampleRates: [48000],
-    bitDepths: null,
-    bitratesKbps: [128, 192, 256, 320, 512],
-  },
   mp3: {
     id: 'mp3',
     label: 'MP3 — Universal lossy',
@@ -130,7 +116,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
   },
 };
 
-export const CODEC_ORDER: CodecId[] = ['flac', 'alac', 'wav', 'aac', 'opus', 'mp3'];
+export const CODEC_ORDER: CodecId[] = ['flac', 'alac', 'wav', 'aac', 'mp3'];
 
 export const LAYOUTS: Record<LayoutId, LayoutSpec> = {
   stereo: {
@@ -200,6 +186,19 @@ export const DEFAULT_OPTIONS: ProcessingOptions = {
   targetLufs: -14,
 };
 
+/**
+ * The FFmpeg encoder a specific selection resolves to. Only PCM varies, since
+ * each bit depth is a separate encoder.
+ */
+export function resolveEncoder(options: ProcessingOptions): string {
+  if (options.codec !== 'wav') return CODECS[options.codec].encoder;
+  return options.bitDepth === 32
+    ? 'pcm_s32le'
+    : options.bitDepth === 24
+      ? 'pcm_s24le'
+      : 'pcm_s16le';
+}
+
 export type IssueLevel = 'error' | 'warning';
 
 export interface OptionIssue {
@@ -233,7 +232,7 @@ export function validateOptions(
   const codec = CODECS[options.codec];
   const issues: OptionIssue[] = [];
 
-  if (availableEncoders && !availableEncoders.includes(codec.encoder)) {
+  if (availableEncoders && !availableEncoders.includes(resolveEncoder(options))) {
     const fallback =
       CODEC_ORDER.map((id) => CODECS[id]).find(
         (candidate) =>

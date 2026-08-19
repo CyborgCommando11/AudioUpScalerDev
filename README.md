@@ -9,6 +9,7 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
 - **A/B preview player** that switches between the original and the render without losing the playhead, drawn over a waveform generated from the decoded audio.
 - **Runtime capability probing** — the app asks the loaded FFmpeg build which encoders it actually has and disables the rest instead of failing mid-render.
+- **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
 - **Format validation with one-click fixes**: incompatible combinations (ALAC at 7.1, 192 kHz AAC, surround MP3) are caught before encoding starts and can be repaired from the warning itself.
 - **Loudness normalisation** to an EBU R128 target between -24 and -8 LUFS.
 - **Render history** in Supabase when it is configured, in `localStorage` when it is not, with an automatic fallback if the cloud call fails.
@@ -50,8 +51,9 @@ Centre level, surround level, LFE level, crossover frequency and surround delay 
 | ALAC | yes | 5.1 | up to 192 kHz | The FFmpeg ALAC encoder has no standard 7.1 layout |
 | WAV (PCM) | yes | 7.1 | up to 192 kHz | 16, 24 or 32-bit |
 | AAC | no | 7.1 | up to 96 kHz | 128–768 kbps |
-| Opus | no | 7.1 | 48 kHz only | Uses `-mapping_family 1` for surround |
 | MP3 | no | stereo | up to 48 kHz | 128–320 kbps |
+
+Opus is deliberately absent: `libopus` is registered in the ffmpeg.wasm 0.12.6 core but traps with `memory access out of bounds` on any encode, including plain stereo, so offering it would only ever produce a failed render.
 
 Unsupported combinations are surfaced in the settings panel before the render starts, each with a button that applies the fix.
 

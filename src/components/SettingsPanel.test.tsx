@@ -21,12 +21,23 @@ describe('SettingsPanel', () => {
 
   it('offers a one-click fix for an unsupported codec and layout pairing', async () => {
     const user = userEvent.setup();
-    const { onChange, options } = renderPanel({ codec: 'alac', layout: '7.1' });
+    const { onChange } = renderPanel({ codec: 'alac', layout: '7.1' });
 
     expect(screen.getByText(/cannot carry a 7.1 Surround stream/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Switch to 5.1 Surround' }));
-    expect(onChange).toHaveBeenCalledWith({ ...options, layout: '5.1' });
+    expect(onChange).toHaveBeenCalledWith({ layout: '5.1' });
+  });
+
+  it('emits only the fields that changed so rapid edits cannot clobber each other', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /5.1 Surround/ }));
+    await user.click(screen.getByRole('button', { name: /^Matrix decode/ }));
+
+    expect(onChange).toHaveBeenNthCalledWith(1, { layout: '5.1' });
+    expect(onChange).toHaveBeenNthCalledWith(2, { preset: 'matrix' });
   });
 
   it('swaps the bit depth control for a bitrate control on lossy codecs', () => {
@@ -42,10 +53,13 @@ describe('SettingsPanel', () => {
   });
 
   it('only lists the sample rates the chosen encoder accepts', () => {
-    renderPanel({ codec: 'opus', sampleRate: 48000 });
+    renderPanel({ codec: 'mp3', layout: 'stereo', sampleRate: 48000 });
 
     const select = screen.getByLabelText('Sample rate') as HTMLSelectElement;
-    expect([...select.options].map((option) => option.textContent)).toEqual(['48 kHz']);
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      '44.1 kHz',
+      '48 kHz',
+    ]);
   });
 
   it('marks encoders that the running FFmpeg build does not provide', () => {

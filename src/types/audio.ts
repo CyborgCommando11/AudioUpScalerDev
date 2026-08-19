@@ -1,4 +1,4 @@
-export type CodecId = 'flac' | 'alac' | 'wav' | 'aac' | 'opus' | 'mp3';
+export type CodecId = 'flac' | 'alac' | 'wav' | 'aac' | 'mp3';
 
 export type LayoutId = 'stereo' | '5.1' | '7.1';
 

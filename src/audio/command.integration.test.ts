@@ -130,14 +130,6 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(stream.channels).toBe(8);
   });
 
-  it('renders multichannel Opus at its fixed 48 kHz rate', () => {
-    const stream = encode('surround.opus', base({ codec: 'opus', sampleRate: 48000 }));
-
-    expect(stream.codec_name).toBe('opus');
-    expect(stream.channels).toBe(8);
-    expect(stream.sample_rate).toBe('48000');
-  });
-
   it('renders normalised stereo MP3 at the requested rate', () => {
     const stream = encode(
       'normalised.mp3',

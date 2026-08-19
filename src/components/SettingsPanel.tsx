@@ -28,7 +28,8 @@ import { formatBitrate, formatBytes } from '../audio/format';
 
 interface SettingsPanelProps {
   options: ProcessingOptions;
-  onChange: (options: ProcessingOptions) => void;
+  /** Receives only the changed fields so rapid edits cannot clobber each other. */
+  onChange: (patch: Partial<ProcessingOptions>) => void;
   disabled?: boolean;
   availableEncoders?: string[] | null;
   totalDurationSeconds?: number;
@@ -131,7 +132,7 @@ export function SettingsPanel({
 
   const codec = CODECS[options.codec];
   const issues = validateOptions(options, availableEncoders);
-  const patch = (next: Partial<ProcessingOptions>) => onChange({ ...options, ...next });
+  const patch = onChange;
 
   const sampleRates = codec.sampleRates ?? [...SAMPLE_RATES];
   const showUpmixControls = options.layout !== 'stereo';

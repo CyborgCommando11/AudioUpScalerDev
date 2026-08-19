@@ -260,7 +260,7 @@ function App() {
               <h2 className="mb-6 text-lg font-semibold text-slate-100">Render settings</h2>
               <SettingsPanel
                 options={options}
-                onChange={setOptions}
+                onChange={(patch) => setOptions((current) => ({ ...current, ...patch }))}
                 disabled={queue.isProcessing}
                 availableEncoders={engineInfo.encoders}
                 totalDurationSeconds={queue.totalDurationSeconds}

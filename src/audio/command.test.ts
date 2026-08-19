@@ -107,14 +107,6 @@ describe('buildFFmpegArgs', () => {
     expect(buildFFmpegArgs('a', 'b.m4a', base({ codec: 'alac', layout: '5.1' }))).toContain('s32p');
   });
 
-  it('adds the surround mapping family for multichannel Opus only', () => {
-    const surround = buildFFmpegArgs('a', 'b.opus', base({ codec: 'opus', layout: '7.1' }));
-    const stereo = buildFFmpegArgs('a', 'b.opus', base({ codec: 'opus', layout: 'stereo' }));
-
-    expect(surround).toContain('-mapping_family');
-    expect(stereo).not.toContain('-mapping_family');
-  });
-
   it('passes the target bitrate for lossy encoders', () => {
     const args = buildFFmpegArgs('a', 'b.m4a', base({ codec: 'aac', bitrateKbps: 512 }));
     expect(args.join(' ')).toContain('-c:a aac -b:a 512k');
