@@ -62,6 +62,16 @@ describe('JobCard', () => {
     expect(screen.getByText('48 kHz · 7.1 · 512 kbps AAC')).toBeInTheDocument();
   });
 
+  it('shows PCM sources without their decoder suffix', () => {
+    renderCard(
+      completedJob({
+        source: { codec: 'pcm_s16le', sampleRate: 48000, layout: 'stereo', bitrateKbps: 1536 },
+      })
+    );
+
+    expect(screen.getByText('48 kHz · stereo · PCM')).toBeInTheDocument();
+  });
+
   it('omits the conversion summary until FFmpeg has reported the source', () => {
     renderCard(completedJob({ source: undefined }));
     expect(screen.queryByText(/kHz · stereo/)).not.toBeInTheDocument();

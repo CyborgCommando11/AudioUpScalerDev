@@ -63,6 +63,11 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** `pcm_s16le` and friends are decoder names, not something to show a listener. */
+function sourceCodecLabel(codec: string): string {
+  return codec.startsWith('pcm_') ? 'PCM' : codec.toUpperCase();
+}
+
 /** Reports what FFmpeg actually read against what it was asked to write. */
 function ConversionSummary({ job }: { job: Job }) {
   if (!job.source) return null;
@@ -75,7 +80,7 @@ function ConversionSummary({ job }: { job: Job }) {
   const from = [
     formatSampleRate(job.source.sampleRate),
     job.source.layout,
-    job.source.codec.toUpperCase(),
+    sourceCodecLabel(job.source.codec),
   ].join(' · ');
 
   const to = [
