@@ -13,6 +13,8 @@ export interface ProcessingOptions {
   bitDepth: BitDepth;
   bitrateKbps: number;
   preset: UpmixPresetId;
+  /** Render only the first N seconds; 0 renders the whole file. */
+  previewSeconds: number;
   lfeCrossoverHz: number;
   surroundDelayMs: number;
   surroundLevel: number;
@@ -40,9 +42,12 @@ export interface SourceStreamInfo {
 
 export interface AudioAnalysis {
   durationSeconds: number;
+  /** Decode rate, not the file's rate: the Web Audio API resamples on decode. */
   sampleRate: number;
   channels: number;
   peaks: number[];
+  /** Peak amplitude per channel, in the file's channel order. */
+  channelPeaks: number[];
   peakDbfs: number;
   rmsDbfs: number;
 }
@@ -52,6 +57,8 @@ export interface JobResult {
   filename: string;
   url: string;
   peaks: number[];
+  /** Peak amplitude of each rendered channel, used by the surround meter. */
+  channelPeaks: number[];
   elapsedMs: number;
 }
 

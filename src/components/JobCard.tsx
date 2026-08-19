@@ -15,6 +15,7 @@ import {
 import { Job, JobStatus } from '../types/audio';
 import { CODECS, formatSampleRate, LAYOUTS } from '../audio/codecs';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
+import { ChannelMeter } from './ChannelMeter';
 import { ComparePlayer } from './ComparePlayer';
 import { Waveform } from './Waveform';
 
@@ -220,6 +221,11 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
             processedUrl={job.result.url}
             originalPeaks={job.analysis?.peaks ?? []}
             processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+          />
+
+          <ChannelMeter
+            names={LAYOUTS[job.options.layout].channelNames}
+            peaks={job.result.channelPeaks}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">

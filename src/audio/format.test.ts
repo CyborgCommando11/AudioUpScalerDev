@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  dbToMeterPercent,
   formatBitrate,
   formatBytes,
   formatDbfs,
@@ -49,6 +50,26 @@ describe('formatElapsed', () => {
   it('uses milliseconds below one second', () => {
     expect(formatElapsed(450)).toBe('450 ms');
     expect(formatElapsed(2500)).toBe('2.5 s');
+  });
+});
+
+describe('dbToMeterPercent', () => {
+  it('puts full scale at the top of the meter', () => {
+    expect(dbToMeterPercent(0)).toBe(100);
+  });
+
+  it('puts the halfway point at the middle', () => {
+    expect(dbToMeterPercent(-30)).toBeCloseTo(50, 5);
+  });
+
+  it('bottoms out at the floor and for silence', () => {
+    expect(dbToMeterPercent(-60)).toBe(0);
+    expect(dbToMeterPercent(-120)).toBe(0);
+    expect(dbToMeterPercent(Number.NEGATIVE_INFINITY)).toBe(0);
+  });
+
+  it('never exceeds the meter when a level is over full scale', () => {
+    expect(dbToMeterPercent(6)).toBe(100);
   });
 });
 

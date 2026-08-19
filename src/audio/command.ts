@@ -165,6 +165,9 @@ export function buildFFmpegArgs(
   args.push(...encoderArgs(options));
   args.push('-ar', String(options.sampleRate));
   args.push('-ac', String(LAYOUTS[options.layout].channels));
+
+  if (options.previewSeconds > 0) args.push('-t', String(options.previewSeconds));
+
   args.push(outputName);
 
   return args;

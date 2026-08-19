@@ -170,6 +170,8 @@ export const UPMIX_PRESETS: Record<UpmixPresetId, UpmixPresetSpec> = {
 
 export const UPMIX_PRESET_ORDER: UpmixPresetId[] = ['direct', 'matrix', 'cinematic'];
 
+export const PREVIEW_LENGTHS = [0, 15, 30, 60] as const;
+
 export const DEFAULT_OPTIONS: ProcessingOptions = {
   codec: 'flac',
   layout: '7.1',
@@ -177,6 +179,7 @@ export const DEFAULT_OPTIONS: ProcessingOptions = {
   bitDepth: 24,
   bitrateKbps: 320,
   preset: 'cinematic',
+  previewSeconds: 0,
   lfeCrossoverHz: 110,
   surroundDelayMs: 18,
   surroundLevel: 0.6,
@@ -359,6 +362,15 @@ export function formatSampleRate(sampleRate: number): string {
   return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
 }
 
+/** Seconds a render will actually cover, given the preview limit. */
+export function renderedSeconds(
+  options: ProcessingOptions,
+  durationSeconds: number
+): number {
+  if (options.previewSeconds <= 0) return durationSeconds;
+  return Math.min(durationSeconds, options.previewSeconds);
+}
+
 export function buildOutputFilename(
   sourceName: string,
   options: ProcessingOptions
@@ -370,6 +382,7 @@ export function buildOutputFilename(
   const depth = CODECS[options.codec].lossless
     ? `${options.bitDepth}bit`
     : `${options.bitrateKbps}kbps`;
+  const preview = options.previewSeconds > 0 ? `_preview${options.previewSeconds}s` : '';
 
-  return `${safeStem}_${layout}_${rate}_${depth}${CODECS[options.codec].extension}`;
+  return `${safeStem}_${layout}_${rate}_${depth}${preview}${CODECS[options.codec].extension}`;
 }

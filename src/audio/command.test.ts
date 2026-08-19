@@ -107,6 +107,14 @@ describe('buildFFmpegArgs', () => {
     expect(buildFFmpegArgs('a', 'b.m4a', base({ codec: 'alac', layout: '5.1' }))).toContain('s32p');
   });
 
+  it('limits the encode to the preview length only when one is set', () => {
+    const preview = buildFFmpegArgs('a', 'b.flac', base({ previewSeconds: 30 }));
+    const full = buildFFmpegArgs('a', 'b.flac', base({ previewSeconds: 0 }));
+
+    expect(preview.join(' ')).toContain('-t 30');
+    expect(full).not.toContain('-t');
+  });
+
   it('passes the target bitrate for lossy encoders', () => {
     const args = buildFFmpegArgs('a', 'b.m4a', base({ codec: 'aac', bitrateKbps: 512 }));
     expect(args.join(' ')).toContain('-c:a aac -b:a 512k');

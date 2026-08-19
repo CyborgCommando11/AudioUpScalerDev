@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Job, JobResult, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { analyseAudio } from '../audio/analyze';
+import { renderedSeconds } from '../audio/codecs';
 import { audioEngine, CancelledError } from '../audio/engine';
 import { parseSourceStream } from '../audio/command';
 
@@ -90,7 +91,9 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
       let sourceInfo: SourceStreamInfo | undefined;
 
       const result = await audioEngine.run(job.file, jobOptions, {
-        durationSeconds: analysis?.durationSeconds,
+        durationSeconds: analysis
+          ? renderedSeconds(jobOptions, analysis.durationSeconds)
+          : undefined,
         onProgress: (progress) =>
           patchJob(job.id, {
             status: 'processing',
@@ -115,6 +118,7 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
         filename: result.filename,
         url: URL.createObjectURL(blob),
         peaks: outputAnalysis?.peaks ?? [],
+        channelPeaks: outputAnalysis?.channelPeaks ?? [],
         elapsedMs: result.elapsedMs,
       };
 
@@ -208,12 +212,18 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
     (total, job) => total + (job.analysis?.durationSeconds ?? 0),
     0
   );
+  /** Audio the current settings would actually encode, honouring the preview limit. */
+  const plannedDurationSeconds = jobs.reduce(
+    (total, job) => total + renderedSeconds(options, job.analysis?.durationSeconds ?? 0),
+    0
+  );
 
   return {
     jobs,
     isProcessing,
     pendingCount,
     totalDurationSeconds,
+    plannedDurationSeconds,
     addFiles,
     removeJob,
     clearFinished,

@@ -83,6 +83,23 @@ describe('SettingsPanel', () => {
     expect(screen.getByLabelText('LFE crossover')).toBeInTheDocument();
   });
 
+  it('offers preview lengths and explains what the current one does', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    expect(screen.getByText('Encodes each file end to end.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '30s' }));
+    expect(onChange).toHaveBeenCalledWith({ previewSeconds: 30 });
+  });
+
+  it('describes an active preview limit', () => {
+    renderPanel({ previewSeconds: 15 });
+    expect(
+      screen.getByText(/Encodes only the first 15 seconds/)
+    ).toBeInTheDocument();
+  });
+
   it('estimates the output size once durations are known', () => {
     renderPanel({}, { totalDurationSeconds: 120 });
     expect(screen.getByText('Estimated output')).toBeInTheDocument();

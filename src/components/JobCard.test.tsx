@@ -39,6 +39,7 @@ const completedJob = (patch: Partial<Job> = {}) =>
       filename: 'track_7.1_96kHz_24bit.flac',
       url: 'blob:result',
       peaks: [0.2, 0.8],
+      channelPeaks: [0.9, 0.9, 0.5, 0.1, 0.7, 0.7, 0.7, 0.7],
       elapsedMs: 1500,
     },
     ...patch,
@@ -83,6 +84,17 @@ describe('JobCard', () => {
     expect(screen.getByText('1.5 s')).toBeInTheDocument();
     expect(screen.getByText('2.0 KB')).toBeInTheDocument();
     expect(screen.getByText('track_7.1_96kHz_24bit.flac')).toBeInTheDocument();
+  });
+
+  it('meters every rendered channel', () => {
+    renderCard(completedJob());
+
+    expect(screen.getByText('Channel peaks')).toBeInTheDocument();
+    expect(screen.getAllByRole('meter')).toHaveLength(8);
+    expect(screen.getByRole('meter', { name: 'LFE peak level' })).toHaveAttribute(
+      'aria-valuenow',
+      '-20'
+    );
   });
 
   it('downloads the render on request', async () => {

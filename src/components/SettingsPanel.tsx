@@ -19,6 +19,7 @@ import {
   LAYOUT_ORDER,
   LAYOUTS,
   OptionIssue,
+  PREVIEW_LENGTHS,
   SAMPLE_RATES,
   UPMIX_PRESET_ORDER,
   UPMIX_PRESETS,
@@ -339,6 +340,33 @@ export function SettingsPanel({
             </span>
           </label>
         </div>
+      </section>
+
+      <section>
+        <span className="field-label">Render length</span>
+        <div className="grid grid-cols-4 gap-2" role="group" aria-label="Render length">
+          {PREVIEW_LENGTHS.map((seconds) => (
+            <button
+              key={seconds}
+              type="button"
+              disabled={disabled}
+              aria-pressed={options.previewSeconds === seconds}
+              onClick={() => patch({ previewSeconds: seconds })}
+              className={`rounded-xl border py-2.5 text-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+                options.previewSeconds === seconds
+                  ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200'
+                  : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25'
+              }`}
+            >
+              {seconds === 0 ? 'Full' : `${seconds}s`}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+          {options.previewSeconds === 0
+            ? 'Encodes each file end to end.'
+            : `Encodes only the first ${options.previewSeconds} seconds, for auditioning spatial settings quickly.`}
+        </p>
       </section>
 
       {options.normalize && (

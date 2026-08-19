@@ -48,6 +48,18 @@ export function scalePeaks(peaks: number[], normalise = true): number[] {
   return peaks.map((peak) => Math.min(1, peak / loudest));
 }
 
+/** Peak amplitude of each channel, in the file's own channel order. */
+export function computeChannelPeaks(channels: Float32Array[]): number[] {
+  return channels.map((channel) => {
+    let peak = 0;
+    for (let index = 0; index < channel.length; index += 1) {
+      const value = Math.abs(channel[index]);
+      if (value > peak) peak = value;
+    }
+    return Math.min(1, peak);
+  });
+}
+
 export function computeRms(channels: Float32Array[]): number {
   if (channels.length === 0 || channels[0].length === 0) return 0;
 
@@ -88,9 +100,12 @@ export function summarise(buffer: AudioBuffer, buckets = 240): AudioAnalysis {
 
   return {
     durationSeconds: buffer.duration,
+    // The decode rate, which the Web Audio API resamples to the output device.
+    // The true file rate comes from FFmpeg's own report of the stream.
     sampleRate: buffer.sampleRate,
     channels: buffer.numberOfChannels,
     peaks,
+    channelPeaks: computeChannelPeaks(channels),
     peakDbfs: toDbfs(peaks.reduce((max, value) => Math.max(max, value), 0)),
     rmsDbfs: toDbfs(computeRms(channels)),
   };

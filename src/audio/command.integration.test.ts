@@ -130,6 +130,26 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(stream.channels).toBe(8);
   });
 
+  it('renders only the requested preview length', () => {
+    const output = join(workDir, 'preview.flac');
+    execFileSync('ffmpeg', buildFFmpegArgs(input, output, base({ previewSeconds: 1 })), {
+      stdio: 'pipe',
+    });
+
+    const duration = Number(
+      execFileSync('ffprobe', [
+        '-v', 'error',
+        '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1',
+        output,
+      ]).toString()
+    );
+
+    // The fixture is two seconds long.
+    expect(duration).toBeGreaterThan(0.9);
+    expect(duration).toBeLessThan(1.2);
+  });
+
   it('renders normalised stereo MP3 at the requested rate', () => {
     const stream = encode(
       'normalised.mp3',

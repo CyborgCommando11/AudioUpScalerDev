@@ -1,5 +1,11 @@
 import { ProcessingOptions } from '../types/audio';
-import { CODECS, DEFAULT_OPTIONS, LAYOUTS, SAMPLE_RATES } from '../audio/codecs';
+import {
+  CODECS,
+  DEFAULT_OPTIONS,
+  LAYOUTS,
+  PREVIEW_LENGTHS,
+  SAMPLE_RATES,
+} from '../audio/codecs';
 
 export const SETTINGS_KEY = 'audio-upscaler.settings.v1';
 
@@ -28,6 +34,12 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   }
   if (input.bitDepth === 16 || input.bitDepth === 24 || input.bitDepth === 32) {
     merged.bitDepth = input.bitDepth;
+  }
+  if (
+    typeof input.previewSeconds === 'number' &&
+    PREVIEW_LENGTHS.includes(input.previewSeconds as never)
+  ) {
+    merged.previewSeconds = input.previewSeconds;
   }
   if (typeof input.bitrateKbps === 'number') {
     merged.bitrateKbps = clamp(input.bitrateKbps, 64, 1024, DEFAULT_OPTIONS.bitrateKbps);

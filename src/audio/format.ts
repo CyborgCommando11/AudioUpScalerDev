@@ -31,6 +31,14 @@ export function formatElapsed(milliseconds: number): string {
     : `${(milliseconds / 1000).toFixed(1)} s`;
 }
 
+export const METER_FLOOR_DB = -60;
+
+/** Maps a level onto a 0–100 meter that bottoms out at {@link METER_FLOOR_DB}. */
+export function dbToMeterPercent(db: number, floorDb = METER_FLOOR_DB): number {
+  if (!Number.isFinite(db) || db <= floorDb) return 0;
+  return Math.min(100, ((db - floorDb) / -floorDb) * 100);
+}
+
 export function formatDbfs(db: number): string {
   if (!Number.isFinite(db) || db <= -120) return '-∞ dBFS';
   return `${db.toFixed(1)} dBFS`;

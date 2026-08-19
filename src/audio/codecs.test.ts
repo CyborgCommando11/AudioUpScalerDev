@@ -8,6 +8,7 @@ import {
   estimateOutputBytes,
   formatSampleRate,
   losslessBitrateKbps,
+  renderedSeconds,
   resolveEncoder,
   validateOptions,
 } from './codecs';
@@ -160,9 +161,29 @@ describe('buildOutputFilename', () => {
     ).toBe('song_5.1_48kHz_320kbps.m4a');
   });
 
+  it('marks a preview render so it is not mistaken for the full file', () => {
+    expect(buildOutputFilename('My Track.mp3', base({ previewSeconds: 30 }))).toBe(
+      'My Track_7.1_96kHz_24bit_preview30s.flac'
+    );
+  });
+
   it('sanitises unsafe characters and empty stems', () => {
     expect(buildOutputFilename('../../etc/passwd.mp3', base())).not.toContain('/');
     expect(buildOutputFilename('.mp3', base())).toContain('audio');
+  });
+});
+
+describe('renderedSeconds', () => {
+  it('returns the whole file when no preview limit is set', () => {
+    expect(renderedSeconds(base(), 240)).toBe(240);
+  });
+
+  it('clips to the preview length', () => {
+    expect(renderedSeconds(base({ previewSeconds: 30 }), 240)).toBe(30);
+  });
+
+  it('never reports more audio than the file holds', () => {
+    expect(renderedSeconds(base({ previewSeconds: 60 }), 12)).toBe(12);
   });
 });
 

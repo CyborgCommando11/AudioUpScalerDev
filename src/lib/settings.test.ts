@@ -24,6 +24,13 @@ describe('normaliseSettings', () => {
     expect(merged.sampleRate).toBe(DEFAULT_OPTIONS.sampleRate);
   });
 
+  it('keeps a supported preview length and rejects an arbitrary one', () => {
+    expect(normaliseSettings({ previewSeconds: 30 }).previewSeconds).toBe(30);
+    expect(normaliseSettings({ previewSeconds: 7 }).previewSeconds).toBe(
+      DEFAULT_OPTIONS.previewSeconds
+    );
+  });
+
   it('clamps numeric controls into their usable range', () => {
     const merged = normaliseSettings({
       lfeCrossoverHz: 5000,

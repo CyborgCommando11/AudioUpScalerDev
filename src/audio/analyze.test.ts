@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computePeaks, computeRms, scalePeaks, summarise, toDbfs } from './analyze';
+import {
+  computeChannelPeaks,
+  computePeaks,
+  computeRms,
+  scalePeaks,
+  summarise,
+  toDbfs,
+} from './analyze';
 
 function ramp(length: number, amplitude = 1): Float32Array {
   return Float32Array.from({ length }, (_, index) => (index / (length - 1)) * amplitude);
@@ -63,6 +70,23 @@ describe('scalePeaks', () => {
   it('can be disabled to show absolute levels', () => {
     const peaks = [0.05, 0.1];
     expect(scalePeaks(peaks, false)).toBe(peaks);
+  });
+});
+
+describe('computeChannelPeaks', () => {
+  it('measures each channel separately', () => {
+    const peaks = computeChannelPeaks([
+      new Float32Array([0.2, -0.5]),
+      new Float32Array([0.9, 0.1]),
+      new Float32Array([0, 0]),
+    ]);
+
+    [0.5, 0.9, 0].forEach((expected, index) => expect(peaks[index]).toBeCloseTo(expected, 6));
+  });
+
+  it('clamps above full scale and handles no channels', () => {
+    expect(computeChannelPeaks([new Float32Array([1.4])])).toEqual([1]);
+    expect(computeChannelPeaks([])).toEqual([]);
   });
 });
 
