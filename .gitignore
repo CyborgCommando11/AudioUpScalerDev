@@ -21,3 +21,9 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# ffmpeg.wasm core copied from node_modules by scripts/setup-ffmpeg-core.mjs
+public/ffmpeg
+
+# test output
+coverage
