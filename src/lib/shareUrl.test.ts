@@ -36,6 +36,13 @@ describe('shareable settings URLs', () => {
     expect(fromQuery).toEqual({ layout: '5.1' });
   });
 
+  it('still reads a query token when the hash is the privacy anchor', () => {
+    const token = encodeSettingsToken({ ...DEFAULT_OPTIONS, layout: '5.1' });
+    expect(parseSettingsFromLocation({ hash: '#privacy', search: `?s=${token}` })).toEqual({
+      layout: '5.1',
+    });
+  });
+
   it('builds a hash URL that contains no audio bytes', () => {
     const url = buildShareUrl(DEFAULT_OPTIONS, {
       origin: 'https://example.test',

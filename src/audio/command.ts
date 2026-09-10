@@ -80,7 +80,11 @@ function ituPanMatrix(layout: LayoutId, options: ProcessingOptions): string {
     channels.push(`BL=${rear}*c0`, `BR=${rear}*c1`);
   }
   if (layoutHasBackCenter(layout)) {
-    channels.push(`BC=${formatStereo(midGains(spatial.rearLevel * ITU_DOWNMIX))}`);
+    // A single back channel carries ambience, so it is the L−R difference.
+    // Summing L+R there would just clone the centre behind the listener.
+    channels.push(
+      `BC=${formatStereo(differenceGains(spatial.rearLevel * ITU_DOWNMIX, false).left)}`
+    );
   }
   if (layoutHasSides(layout)) {
     channels.push(`SL=${side}*c0`, `SR=${side}*c1`);
@@ -121,7 +125,7 @@ function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
     channels.push(
       options.preset === 'direct'
         ? 'BC=0.5*c0+0.5*c1'
-        : `BC=${formatStereo(midGains(spatial.rearLevel))}`
+        : `BC=${formatStereo(rear.left)}`
     );
   }
 
@@ -188,7 +192,11 @@ function joinSurround(layout: LayoutId): string {
   );
 }
 
-function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
+function branchedGraph(
+  layout: LayoutId,
+  options: ProcessingOptions,
+  availableFilters?: string[] | null
+): string {
   const spatial = pickSpatial(options);
   const style = engineBranchStyle(options.preset) ?? engineBranchStyle('cinematic')!;
   const withLfe = layoutHasLfe(layout);
@@ -213,7 +221,7 @@ function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
   const head = ['aformat=channel_layouts=stereo'];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) head.push(loudnorm);
-  head.push(...buildEqFilterChain(options));
+  head.push(...buildEqFilterChain(options, availableFilters));
 
   const front = chain([
     style.copyFrontsToSurrounds ? 'pan=stereo|c0=c0|c1=c1' : frontPanFilter(frontSpatial),
@@ -290,21 +298,27 @@ function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
   return steps.join(';');
 }
 
-function passthroughGraph(options: ProcessingOptions): string {
+function passthroughGraph(
+  options: ProcessingOptions,
+  availableFilters?: string[] | null
+): string {
   const parts = [`aformat=channel_layouts=${LAYOUTS[options.layout].ffmpegLayout}`];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) parts.push(loudnorm);
-  parts.push(...buildEqFilterChain(options));
+  parts.push(...buildEqFilterChain(options, availableFilters));
   return parts.join(',');
 }
 
-export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
+export function buildFilterGraph(
+  options: ProcessingOptions,
+  availableFilters?: string[] | null
+): FilterGraph {
   const loudnorm = loudnormFilter(options);
 
   if (options.layout === 'stereo') {
     const chain = ['aformat=channel_layouts=stereo'];
     if (loudnorm) chain.push(loudnorm);
-    chain.push(...buildEqFilterChain(options));
+    chain.push(...buildEqFilterChain(options, availableFilters));
     return { kind: 'af', value: chain.join(',') };
   }
 
@@ -313,18 +327,18 @@ export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
   if (kind === 'branched') {
     return {
       kind: 'filter_complex',
-      value: branchedGraph(options.layout, options),
+      value: branchedGraph(options.layout, options, availableFilters),
       outLabel: OUT_LABEL,
     };
   }
 
   if (kind === 'passthrough') {
-    return { kind: 'af', value: passthroughGraph(options) };
+    return { kind: 'af', value: passthroughGraph(options, availableFilters) };
   }
 
   const chain = ['aformat=channel_layouts=stereo'];
   if (loudnorm) chain.push(loudnorm);
-  chain.push(...buildEqFilterChain(options));
+  chain.push(...buildEqFilterChain(options, availableFilters));
   chain.push(panMatrix(options.layout, options));
 
   return { kind: 'af', value: chain.join(',') };
@@ -362,6 +376,12 @@ export interface EncodeMaps {
    * already reported a video stream — a missing stream fails the encode.
    */
   copyCover?: boolean;
+  /**
+   * Filters this core reported. Passing them keeps the house curve out of the
+   * graph on a build with no `equalizer` / `firequalizer`, which would
+   * otherwise fail the encode. Omitting them assumes everything is present.
+   */
+  availableFilters?: string[] | null;
 }
 
 /** FLAC, ALAC/M4A, AAC and MP3 can carry tags; WAV has no standard cover slot. */
@@ -380,7 +400,7 @@ export function buildFFmpegArgs(
   options: ProcessingOptions,
   maps: EncodeMaps = {}
 ): string[] {
-  const graph = buildFilterGraph(options);
+  const graph = buildFilterGraph(options, maps.availableFilters);
   const args = ['-hide_banner', '-y', '-i', inputName];
 
   if (graph.kind === 'filter_complex') {

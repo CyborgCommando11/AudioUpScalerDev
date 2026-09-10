@@ -246,6 +246,46 @@ describe('buildFilterGraph', () => {
   });
 });
 
+describe('probed filters reach the encode', () => {
+  const withEq = base({ preset: 'matrix', layout: '5.1', eqEnabled: true, eqLowDb: 4 });
+
+  it('keeps the house curve out of the graph when the core lacks equalizer', () => {
+    const graph = buildFilterGraph(withEq, ['aformat', 'pan', 'volume']);
+    expect(graph.value).not.toContain('equalizer');
+  });
+
+  it('emits it when the core reported the filter', () => {
+    const graph = buildFilterGraph(withEq, ['aformat', 'pan', 'equalizer']);
+    expect(graph.value).toContain('equalizer=f=80');
+  });
+
+  it('threads the probe through the argument list, not just the graph', () => {
+    const args = buildFFmpegArgs('in.wav', 'out.flac', withEq, {
+      availableFilters: ['aformat', 'pan'],
+    });
+    expect(args.join(' ')).not.toContain('equalizer');
+  });
+
+  it('drops it from the branched graph too', () => {
+    const branched = buildFilterGraph(
+      base({ preset: 'cinematic', layout: '7.1', eqEnabled: true, eqHighDb: -3 }),
+      ['asplit', 'join', 'pan']
+    );
+    expect(branched.value).not.toContain('equalizer');
+  });
+});
+
+describe('mono back channel', () => {
+  it('carries the surround difference on 4.0, not a second centre', () => {
+    for (const preset of ['matrix', 'itu'] as const) {
+      const graph = buildFilterGraph(base({ preset, layout: '4.0' }));
+      const bc = /BC=([^|,]+)/.exec(graph.value)?.[1] ?? '';
+      expect(bc).toMatch(/-/);
+      expect(bc).not.toMatch(/^0?\.?\d*\*c0\+0?\.?\d*\*c1$/);
+    }
+  });
+});
+
 describe('buildFFmpegArgs', () => {
   it('maps the complex graph output and sets the encoder for FLAC', () => {
     const args = buildFFmpegArgs('in.mp3', 'out.flac', base());

@@ -358,11 +358,16 @@ class AudioEngine {
 
       let fellBackToMatrix = false;
       let cover = wantCover;
-      let code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: cover }));
+      const availableFilters = this.info.filters;
+      let code = await ffmpeg.exec(
+        buildFFmpegArgs(inputName, outputName, options, { copyCover: cover, availableFilters })
+      );
 
       if (code !== 0 && cover && !this.cancelled) {
         cover = false;
-        code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: false }));
+        code = await ffmpeg.exec(
+          buildFFmpegArgs(inputName, outputName, options, { copyCover: false, availableFilters })
+        );
       }
 
       if (code !== 0 && !this.cancelled) {
@@ -370,7 +375,7 @@ class AudioEngine {
         if (fallback !== options) {
           fellBackToMatrix = true;
           code = await ffmpeg.exec(
-            buildFFmpegArgs(inputName, outputName, fallback, { copyCover: cover })
+            buildFFmpegArgs(inputName, outputName, fallback, { copyCover: cover, availableFilters })
           );
         }
       }

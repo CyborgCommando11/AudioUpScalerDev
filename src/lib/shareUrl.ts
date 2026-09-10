@@ -74,9 +74,13 @@ export function parseSettingsFromLocation(location: {
   hash: string;
   search: string;
 }): Partial<ProcessingOptions> | null {
-  const token = tokenFromHash(location.hash) ?? tokenFromSearch(location.search);
-  if (!token) return null;
-  return parseSettingsToken(token);
+  const hashToken = tokenFromHash(location.hash);
+  const fromHash = hashToken ? parseSettingsToken(hashToken) : null;
+  if (fromHash) return fromHash;
+
+  // A hash used for something else (`#privacy`) must not swallow `?s=`.
+  const searchToken = tokenFromSearch(location.search);
+  return searchToken ? parseSettingsToken(searchToken) : null;
 }
 
 export function settingsFromLocation(
