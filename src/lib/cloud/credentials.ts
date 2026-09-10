@@ -29,8 +29,74 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * `abcdefgh` style project refs, as printed in the Supabase dashboard. Only
+ * letters and digits: a bare word with punctuation is a typo, not a ref.
+ */
+const BARE_PROJECT_REF = /^[a-z0-9]{4,}$/i;
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
+const DASHBOARD_PROJECT = /^\/(?:dashboard\/)?project\/([a-z0-9-]+)/i;
+
+/**
+ * Accepts what people actually paste: a bare project ref, a host with no
+ * scheme, a URL with a trailing slash or a path, or the dashboard link they
+ * were already looking at. Anything unrecognised is returned trimmed so
+ * `validateSupabaseUrl` can explain it.
+ */
+export function normaliseProjectUrl(raw: string): string {
+  const value = trim(raw).replace(/\/+$/, '');
+  if (!value) return '';
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return value;
+    }
+    const dashboard = parsed.hostname.endsWith('supabase.com')
+      ? DASHBOARD_PROJECT.exec(parsed.pathname)
+      : null;
+    if (dashboard) return `https://${dashboard[1]}.supabase.co`;
+    return parsed.origin;
+  }
+
+  if (LOCAL_HOST.test(value)) return `http://${value}`;
+
+  if (value.includes('.') || value.includes('/') || value.includes(':')) {
+    try {
+      return normaliseProjectUrl(`https://${value}`);
+    } catch {
+      return value;
+    }
+  }
+
+  if (BARE_PROJECT_REF.test(value)) return `https://${value}.supabase.co`;
+  return value;
+}
+
+/** The ref Supabase uses in dashboard links, when the URL is a hosted one. */
+export function projectRefFrom(rawUrl: string): string | null {
+  const url = normaliseProjectUrl(rawUrl);
+  if (!url) return null;
+  try {
+    const { hostname } = new URL(url);
+    if (!hostname.endsWith('.supabase.co') && !hostname.endsWith('.supabase.in')) return null;
+    const ref = hostname.split('.')[0];
+    return ref && ref !== 'www' ? ref : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Deep link straight to a blank query in that project's SQL editor. */
+export function sqlEditorUrlFor(rawUrl: string): string | null {
+  const ref = projectRefFrom(rawUrl);
+  return ref ? `https://supabase.com/dashboard/project/${ref}/sql/new` : null;
+}
+
 export function validateSupabaseUrl(raw: string): string | undefined {
-  const url = trim(raw);
+  const url = normaliseProjectUrl(raw);
   if (!url) return 'Project URL is required.';
 
   let parsed: URL;
@@ -48,6 +114,9 @@ export function validateSupabaseUrl(raw: string): string | undefined {
     return 'URL must start with https://';
   }
   if (!parsed.hostname) return 'Enter a valid project URL.';
+  if (parsed.hostname.endsWith('supabase.com')) {
+    return 'That is the dashboard, not the API URL. Paste the project ref or https://<ref>.supabase.co';
+  }
   return undefined;
 }
 
@@ -85,7 +154,7 @@ export function validateSupabaseCredentials(url: string, anonKey: string): Crede
   if (keyError) errors.anonKey = keyError;
   return {
     ok: !urlError && !keyError,
-    url: trim(url),
+    url: normaliseProjectUrl(url),
     anonKey: trim(anonKey),
     errors,
   };

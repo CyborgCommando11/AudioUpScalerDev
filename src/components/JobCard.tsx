@@ -47,6 +47,8 @@ interface JobCardProps {
   stemsBusy?: boolean;
   /** Fail closed: omit or true keeps Download locked. */
   downloadLocked?: boolean;
+  /** Off means there is no gate at all, so the copy must not mention paying. */
+  paymentsEnabled?: boolean;
   onPay?: (job: Job) => void;
   onDevUnlock?: (job: Job) => void;
   devUnlockEnabled?: boolean;
@@ -153,6 +155,7 @@ export function JobCard({
   onExportStems,
   stemsBusy = false,
   downloadLocked = true,
+  paymentsEnabled = true,
   onPay,
   onDevUnlock,
   devUnlockEnabled = false,
@@ -381,7 +384,9 @@ export function JobCard({
             <p id={`${job.id}-entitlement`} className="sr-only">
               {needsFullEncode
                 ? 'This file is paid. The current result is still a preview and cannot be saved to the cloud.'
-                : 'This file is paid. Download and Save to my cloud are available.'}
+                : paymentsEnabled
+                  ? 'This file is paid. Download and Save to my cloud are available.'
+                  : 'Download and Save to my cloud are available.'}
             </p>
           )}
 
@@ -515,7 +520,9 @@ export function JobCard({
                     title={
                       cloudLocked
                         ? 'Save to my cloud is locked until this file is paid.'
-                        : 'Uploads the paid full render you chose to store. Never preview files.'
+                        : paymentsEnabled
+                          ? 'Uploads the paid full render you chose to store. Never preview files.'
+                          : 'Uploads audio you chose to store. Nothing uploads until you press this.'
                     }
                     data-testid="save-to-cloud"
                     aria-describedby={`${job.id}-entitlement`}
@@ -568,11 +575,14 @@ export function JobCard({
           </div>
           {!downloadLocked && !needsFullEncode && (
             <p className="text-[11px] text-slate-500" data-testid="cloud-sync-status">
-              {cloudStatus === 'uploading' && 'Uploading the paid render you chose to store…'}
+              {cloudStatus === 'uploading' && 'Uploading the render you chose to store…'}
               {cloudStatus === 'synced' && 'In my cloud. History metadata sync is separate from this audio.'}
               {cloudStatus === 'error' && (cloudError || 'Cloud save failed. Local download still works.')}
-              {cloudStatus === 'unavailable' && 'Connect My Cloud to store this paid render. Local download still works.'}
-              {cloudStatus === 'idle' && 'Not uploaded. Opt-in after this file’s purchase — never preview files.'}
+              {cloudStatus === 'unavailable' && 'Connect My Cloud to store this render. Local download still works.'}
+              {cloudStatus === 'idle' &&
+                (paymentsEnabled
+                  ? 'Not uploaded. Opt-in after this file’s purchase — never preview files.'
+                  : 'Not uploaded. This uploads audio you chose to store — nothing leaves the tab until you press Save.')}
               {cloudQuota && ` · ${formatBytes(cloudQuota.usedBytes)} / ${formatBytes(cloudQuota.limitBytes)}`}
             </p>
           )}

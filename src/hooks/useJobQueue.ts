@@ -10,6 +10,7 @@ import {
 } from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
 import { effectiveJobOptions } from '../lib/settings';
+import { isPaymentsEnabled } from '../lib/payments/config';
 import { encodeOptionsForJob } from '../lib/payments/gates';
 import {
   hashFileIdentityOffThread,
@@ -31,6 +32,7 @@ export interface UseJobQueueOptions {
   onCompleted?: (job: Job, result: JobResult) => void;
   store?: QueueStore;
   isEntitled?: (job: Job) => boolean;
+  paymentsEnabled?: boolean;
 }
 
 function createJob(file: File, options: ProcessingOptions): Job {
@@ -57,6 +59,7 @@ export function useJobQueue({
   onCompleted,
   store = defaultQueueStore,
   isEntitled,
+  paymentsEnabled = isPaymentsEnabled(),
 }: UseJobQueueOptions) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -67,6 +70,7 @@ export function useJobQueue({
   const completedRef = useRef(onCompleted);
   const storeRef = useRef(store);
   const entitledRef = useRef(isEntitled);
+  const paymentsEnabledRef = useRef(paymentsEnabled);
   const jobEpochRef = useRef(new Map<string, number>());
   const overrideEpochRef = useRef(new Map<string, number>());
   const inspectTailRef = useRef(Promise.resolve());
@@ -76,6 +80,7 @@ export function useJobQueue({
   completedRef.current = onCompleted;
   storeRef.current = store;
   entitledRef.current = isEntitled;
+  paymentsEnabledRef.current = paymentsEnabled;
 
   const patchJob = useCallback((id: string, patch: Partial<Job>) => {
     setJobs((current) => current.map((job) => (job.id === id ? { ...job, ...patch } : job)));
@@ -295,7 +300,8 @@ export function useJobQueue({
       const entitled = entitledRef.current?.(latestBefore) ?? false;
       const jobOptions = encodeOptionsForJob(
         effectiveJobOptions(optionsRef.current, latestBefore.optionsOverride),
-        entitled
+        entitled,
+        paymentsEnabledRef.current
       );
 
       patchJob(job.id, {
@@ -490,7 +496,8 @@ export function useJobQueue({
     const entitled = entitledRef.current?.(job) ?? false;
     const jobOptions = encodeOptionsForJob(
       effectiveJobOptions(options, job.optionsOverride),
-      entitled
+      entitled,
+      paymentsEnabled
     );
     return total + renderedSeconds(jobOptions, job.analysis?.durationSeconds ?? 0);
   }, 0);

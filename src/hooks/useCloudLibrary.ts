@@ -11,6 +11,12 @@ import {
   quotaLimitFor,
   subscribeCloud,
 } from '../lib/cloud/connection';
+import {
+  CloudConnectionReport,
+  notConnectedReport,
+  runLocalConnectionTest,
+  runSupabaseConnectionTest,
+} from '../lib/cloud/diagnostics';
 import { CloudLibrary } from '../lib/cloud/library';
 import {
   CloudKind,
@@ -21,12 +27,18 @@ import {
   CloudUploadResult,
 } from '../lib/cloud/types';
 
-export function useCloudLibrary() {
+export interface UseCloudLibraryOptions {
+  paymentsEnabled?: boolean;
+}
+
+export function useCloudLibrary({ paymentsEnabled = true }: UseCloudLibraryOptions = {}) {
   const [connection, setConnection] = useState<CloudConnection>(() => getCloudConnection());
   const [userId, setUserId] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [quota, setQuota] = useState<CloudQuota>({ usedBytes: 0, limitBytes: 0 });
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const library = useMemo(
     () => new CloudLibrary(null, { userId: null, configured: false }),
@@ -39,18 +51,24 @@ export function useCloudLibrary() {
     let cancelled = false;
     const subscriptions: Array<() => void> = [];
 
-    const apply = async (id: string | null) => {
+    const apply = async (id: string | null, email: string | null = null) => {
       if (cancelled) return;
       setUserId(id);
+      setUserEmail(email);
       if (connection.kind === 'local') {
-        library.configure(new IndexedDbCloudBackend(), { userId: id, configured: Boolean(id) });
+        library.configure(new IndexedDbCloudBackend(), {
+          userId: id,
+          configured: Boolean(id),
+          paymentsEnabled,
+        });
       } else if (connection.client && id) {
         library.configure(new SupabaseCloudBackend(connection.client), {
           userId: id,
           configured: true,
+          paymentsEnabled,
         });
       } else {
-        library.configure(null, { userId: id, configured: false });
+        library.configure(null, { userId: id, configured: false, paymentsEnabled });
       }
       try {
         await library.refresh();
@@ -80,9 +98,11 @@ export function useCloudLibrary() {
     }
 
     const supabase = connection.client;
-    void supabase.auth.getUser().then(({ data }) => apply(data.user?.id ?? null));
+    void supabase.auth
+      .getUser()
+      .then(({ data }) => apply(data.user?.id ?? null, data.user?.email ?? null));
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      void apply(session?.user.id ?? null);
+      void apply(session?.user.id ?? null, session?.user.email ?? null);
     });
     subscriptions.push(() => data.subscription.unsubscribe());
 
@@ -90,7 +110,7 @@ export function useCloudLibrary() {
       cancelled = true;
       subscriptions.forEach((unsubscribe) => unsubscribe());
     };
-  }, [connection, library]);
+  }, [connection, library, paymentsEnabled]);
 
   const bumpQuota = useCallback(async () => {
     try {
@@ -158,17 +178,62 @@ export function useCloudLibrary() {
 
   const disconnect = useCallback(() => {
     setConnectError(null);
+    setAuthNotice(null);
     disconnectCloud();
   }, []);
+
+  /**
+   * Auth belongs to whichever project the user picked, not to the hosted
+   * payments project — a BYO magic link has to create a session on the pasted
+   * client or its upload gate never sees a user.
+   */
+  const signIn = useCallback(
+    async (email: string) => {
+      const client = connection.client;
+      if (!client) {
+        setAuthNotice('This browser mode keeps a device identity — no sign-in needed.');
+        return;
+      }
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { emailRedirectTo: window.location.origin },
+      });
+      setAuthNotice(error ? error.message : `Check ${email} for a sign-in link.`);
+    },
+    [connection.client]
+  );
+
+  const signOut = useCallback(async () => {
+    const client = connection.client;
+    if (!client) return;
+    await client.auth.signOut();
+    setAuthNotice(null);
+  }, [connection.client]);
+
+  const testConnection = useCallback(async (): Promise<CloudConnectionReport> => {
+    if (connection.kind === 'local') {
+      return runLocalConnectionTest(new IndexedDbCloudBackend());
+    }
+    if (!connection.client || !connection.credentials) {
+      return notConnectedReport(connection.kind);
+    }
+    return runSupabaseConnectionTest({
+      client: connection.client,
+      credentials: connection.credentials,
+      userId,
+    });
+  }, [connection, userId]);
 
   return {
     kind: connection.kind as CloudKind,
     credentials: connection.credentials,
     userId,
+    userEmail,
     signedIn: Boolean(userId),
     configured: connection.kind !== 'none',
     quota,
     connectError,
+    authNotice,
     statusFor,
     objectFor,
     upload,
@@ -177,6 +242,9 @@ export function useCloudLibrary() {
     useLocal,
     useHosted,
     disconnect,
+    signIn,
+    signOut,
+    testConnection,
     hostedAvailable: Boolean(hostedCredentials()),
   };
 }

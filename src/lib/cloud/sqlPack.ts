@@ -114,3 +114,11 @@ export const BYO_CHECKLIST = [
   'SQL editor → paste the pack below (creates entitlements if missing, user_library, and the private renders bucket with RLS).',
   'Project Settings → API → copy the Project URL and the anon / public key. Never paste the service role key into this app.',
 ] as const;
+
+/** Plain-language inventory of the pack, shown next to the copy button. */
+export const SQL_PACK_CREATES = [
+  'A private Storage bucket called “renders” with a 500 MB per-object cap.',
+  'Row-level security so a signed-in user can only read, write or delete objects under their own {auth.uid()} folder.',
+  'A “user_library” table holding filename, codec, layout, rate and byte size for each stored render — never the audio itself.',
+  'An “entitlements” table used only when per-file payments are switched on. Harmless when they are off.',
+] as const;

@@ -53,7 +53,7 @@ import {
 import { buildShareUrl, parseSettingsFromLocation, settingsFromLocation } from './lib/shareUrl';
 import { downloadBuffer, FolderFile, pickSaveFolder, writeFilesToFolder } from './lib/folderSave';
 import { checkoutLineItems } from './lib/payments/checkout';
-import { jobIsEntitled, jobNeedsFullEncode, paidJobs } from './lib/payments/gates';
+import { jobIsEntitled, jobNeedsFullEncode, paidJobs, unpaidJobs } from './lib/payments/gates';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
 
 function download(blob: Blob, filename: string): void {
@@ -100,7 +100,8 @@ function App() {
 
   const [authEmail, setAuthEmail] = useState('');
   const entitlements = useEntitlements();
-  const cloud = useCloudLibrary();
+  const paymentsEnabled = entitlements.paymentsEnabled;
+  const cloud = useCloudLibrary({ paymentsEnabled });
 
   const historyClient = cloud.kind === 'hosted' || cloud.kind === 'byo' ? getSupabase() : null;
   const historyStore = useMemo(
@@ -137,41 +138,63 @@ function App() {
         normalized: job.options.normalize,
         queue_use_id: job.queueUseId,
         file_identity: job.fileIdentity ?? null,
-        entitled: jobIsEntitled(job, entitlements.isEntitled),
+        entitled: jobIsEntitled(job, entitlements.isEntitled, paymentsEnabled),
       });
 
       await renderStore.put({ id: entry.id, filename: result.filename, blob: result.blob });
 
       await refreshHistory();
     },
-    [historyStore, refreshHistory, renderStore, entitlements.isEntitled]
+    [historyStore, refreshHistory, renderStore, entitlements.isEntitled, paymentsEnabled]
   );
 
   const isJobEntitled = useCallback(
-    (job: Job) => jobIsEntitled(job, entitlements.isEntitled),
-    [entitlements.isEntitled]
+    (job: Job) => jobIsEntitled(job, entitlements.isEntitled, paymentsEnabled),
+    [entitlements.isEntitled, paymentsEnabled]
+  );
+
+  /**
+   * Display and action have to agree. With the gate on, a row with no identity
+   * cannot be verified and stays locked; with it off, a stored render is always
+   * downloadable, whatever `entitled` an older paywalled build wrote.
+   */
+  const isHistoryEntryUnlocked = useCallback(
+    (entry: HistoryEntry) => {
+      if (!paymentsEnabled) return true;
+      if (!entry.queue_use_id || !entry.file_identity) return false;
+      return entitlements.isEntitled(entry.queue_use_id, entry.file_identity);
+    },
+    [entitlements, paymentsEnabled]
   );
 
   const downloadFromHistory = useCallback(
     async (id: string) => {
       const entry = history.find((row) => row.id === id);
-      if (!entry?.queue_use_id || !entry.file_identity) {
-        setNotice('That render is locked until this file is paid.');
-        return;
-      }
-      const decision = await entitlements.canExport(entry.queue_use_id, entry.file_identity);
-      if (!decision.allowed) {
-        setNotice('Full download stays locked until this file is paid.');
-        return;
+      if (!entry) return;
+      if (paymentsEnabled) {
+        if (!entry.queue_use_id || !entry.file_identity) {
+          setNotice('That render is locked until this file is paid.');
+          return;
+        }
+        const decision = await entitlements.canExport(entry.queue_use_id, entry.file_identity);
+        if (!decision.allowed) {
+          setNotice('Full download stays locked until this file is paid.');
+          return;
+        }
       }
       const record = await renderStore.get(id);
       if (record) download(record.blob, record.filename);
       else setNotice('That render is no longer stored in this browser.');
     },
-    [entitlements, history, renderStore]
+    [entitlements, history, paymentsEnabled, renderStore]
   );
 
-  const queue = useJobQueue({ options, onCompleted: recordHistory, isEntitled: isJobEntitled });
+  const queue = useJobQueue({
+    options,
+    onCompleted: recordHistory,
+    isEntitled: isJobEntitled,
+    paymentsEnabled,
+  });
 
   useEffect(() => {
     const syncPrivacy = () => setPrivacyOpen(window.location.hash === '#privacy');
@@ -201,6 +224,7 @@ function App() {
     .sort()
     .join('|');
   useEffect(() => {
+    if (!paymentsEnabled) return;
     const ids = entitlementFingerprint
       .split('|')
       .filter(Boolean)
@@ -211,7 +235,7 @@ function App() {
       .filter((entry) => entry.queueUseId && entry.fileIdentity);
     if (ids.length === 0) return;
     void refreshEntitlements(ids);
-  }, [entitlementFingerprint, refreshEntitlements, entitlements.userId]);
+  }, [entitlementFingerprint, paymentsEnabled, refreshEntitlements, entitlements.userId]);
 
   useEffect(() => {
     const applyFromUrl = () => {
@@ -226,24 +250,28 @@ function App() {
   useEffect(() => {
     if (!engineInfo.encoders) return;
     setOptions((current) => {
-      const repaired = autoRepairOptions(current, engineInfo.encoders);
+      const repaired = autoRepairOptions(current, engineInfo.encoders, engineInfo.filters);
       return repaired.codec === current.codec && repaired.layout === current.layout
         ? current
         : repaired;
     });
-  }, [engineInfo.encoders]);
+  }, [engineInfo.encoders, engineInfo.filters]);
 
   const blockingIssues = [
-    ...validateOptions(options, engineInfo.encoders),
+    ...validateOptions(options, engineInfo.encoders, engineInfo.filters),
     ...queue.jobs
       .filter((job) => job.status === 'queued' && job.optionsOverride)
       .flatMap((job) =>
-        validateOptions(effectiveJobOptions(options, job.optionsOverride), engineInfo.encoders)
+        validateOptions(
+          effectiveJobOptions(options, job.optionsOverride),
+          engineInfo.encoders,
+          engineInfo.filters
+        )
       ),
   ].filter((issue) => issue.level === 'error');
   const completed = queue.jobs.filter((job) => job.status === 'complete');
-  const paidCompleted = paidJobs(completed, entitlements.isEntitled);
-  const unpaidCompleted = completed.filter((job) => !isJobEntitled(job));
+  const exportableCompleted = paidJobs(completed, entitlements.isEntitled, paymentsEnabled);
+  const lockedCompleted = unpaidJobs(completed, entitlements.isEntitled, paymentsEnabled);
   const canProcess = queue.pendingCount > 0 && !queue.isProcessing && blockingIssues.length === 0;
 
   const copyShareUrl = useCallback(async () => {
@@ -261,18 +289,33 @@ function App() {
     if (picked.status === 'cancelled') return;
 
     const files: FolderFile[] = [];
-    for (const job of paidCompleted) {
+    const stillPreview: Job[] = [];
+    for (const job of exportableCompleted) {
       if (!job.result) continue;
-      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
-      if (!decision.allowed) continue;
+      if (paymentsEnabled) {
+        const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+        if (!decision.allowed) continue;
+        // A file paid for after an unpaid run still holds the capped bytes.
+        if (jobNeedsFullEncode(job, true, paymentsEnabled)) {
+          stillPreview.push(job);
+          continue;
+        }
+      }
       files.push({
         filename: job.result.filename,
         data: await job.result.blob.arrayBuffer(),
         mimeType: job.result.blob.type,
       });
     }
+    if (stillPreview.length > 0) {
+      stillPreview.forEach((job) => queue.retry(job.id));
+    }
     if (files.length === 0) {
-      setNotice('Save to folder includes only paid files. Nothing in this batch is unlocked yet.');
+      setNotice(
+        stillPreview.length > 0
+          ? 'Those files are paid but still hold preview bytes. They are back in the queue for a full encode.'
+          : 'Save to folder includes only paid files. Nothing in this batch is unlocked yet.'
+      );
       return;
     }
 
@@ -297,45 +340,49 @@ function App() {
     } else {
       setNotice(picked.error ?? 'Could not save to that folder, so files were downloaded instead.');
     }
-  }, [entitlements, paidCompleted]);
+  }, [entitlements, exportableCompleted, paymentsEnabled, queue]);
 
-  const downloadPaidJob = useCallback(
+  const downloadJob = useCallback(
     async (job: Job): Promise<boolean> => {
       if (!job.result) return false;
-      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
-      if (!decision.allowed) {
-        setNotice('Download stays locked until this file is paid.');
-        return false;
-      }
-      if (jobNeedsFullEncode(job, true)) {
-        setNotice('This file is paid. Encode the full length, then download.');
-        queue.retry(job.id);
-        return false;
+      if (paymentsEnabled) {
+        const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+        if (!decision.allowed) {
+          setNotice('Download stays locked until this file is paid.');
+          return false;
+        }
+        if (jobNeedsFullEncode(job, true, paymentsEnabled)) {
+          setNotice('This file is paid. Encode the full length, then download.');
+          queue.retry(job.id);
+          return false;
+        }
       }
       download(job.result.blob, job.result.filename);
       return true;
     },
-    [entitlements, queue]
+    [entitlements, paymentsEnabled, queue]
   );
 
-  const savePaidJobToCloud = useCallback(
+  const saveJobToCloud = useCallback(
     async (job: Job): Promise<boolean> => {
       if (!job.result) return false;
-      if (jobNeedsFullEncode(job, isJobEntitled(job))) {
-        setNotice('Preview files never upload. Encode the full file after purchase, then save.');
-        return false;
-      }
-      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
-      if (!decision.allowed) {
-        setNotice('Save to my cloud stays locked until this file is paid.');
-        return false;
+      if (paymentsEnabled) {
+        if (jobNeedsFullEncode(job, isJobEntitled(job), paymentsEnabled)) {
+          setNotice('Preview files never upload. Encode the full file after purchase, then save.');
+          return false;
+        }
+        const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+        if (!decision.allowed) {
+          setNotice('Save to my cloud stays locked until this file is paid.');
+          return false;
+        }
       }
       if (!cloud.configured) {
-        setNotice('Connect My Cloud to store this paid render. Local download still works.');
+        setNotice('Connect My Cloud to store this render. Local download still works.');
         return false;
       }
       if (cloud.kind !== 'local' && !cloud.signedIn) {
-        setNotice('Sign in to save this paid render to your cloud. Local download still works.');
+        setNotice('Sign in to save this render to your cloud. Local download still works.');
         return false;
       }
       try {
@@ -365,16 +412,16 @@ function App() {
         return false;
       }
     },
-    [cloud, entitlements, isJobEntitled]
+    [cloud, entitlements, isJobEntitled, paymentsEnabled]
   );
 
   const downloadAndSaveToCloud = useCallback(
     async (job: Job) => {
-      const downloaded = await downloadPaidJob(job);
+      const downloaded = await downloadJob(job);
       if (!downloaded) return;
-      await savePaidJobToCloud(job);
+      await saveJobToCloud(job);
     },
-    [downloadPaidJob, savePaidJobToCloud]
+    [downloadJob, saveJobToCloud]
   );
 
   const deleteFromCloud = useCallback(
@@ -438,10 +485,18 @@ function App() {
 
   const exportStems = useCallback(async (job: Job) => {
     if (!job.result) return;
-    const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
-    if (!decision.allowed) {
-      setNotice('Stems stay locked until this file is paid.');
-      return;
+    if (paymentsEnabled) {
+      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+      if (!decision.allowed) {
+        setNotice('Stems stay locked until this file is paid.');
+        return;
+      }
+      // Splitting the pre-purchase preview would hand over a capped render.
+      if (jobNeedsFullEncode(job, true, paymentsEnabled)) {
+        setNotice('This file is paid. Encode the full length, then export stems.');
+        queue.retry(job.id);
+        return;
+      }
     }
     const picked = await pickSaveFolder();
     if (picked.status === 'cancelled') return;
@@ -483,7 +538,7 @@ function App() {
     } finally {
       setStemsJobId(null);
     }
-  }, [entitlements]);
+  }, [entitlements, paymentsEnabled, queue]);
 
   return (
     <div className="min-h-screen">
@@ -499,9 +554,10 @@ function App() {
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
                 Upmix stereo to 4.0, 5.0, 5.1 or 7.1 and re-encode to high resolution lossless —
-                entirely in your browser. Preview a track for free; each full download is a
-                separate payment for that file. After that file&apos;s purchase you may optionally
-                save the paid render to your cloud — never preview files, never to Stripe.
+                entirely in your browser.{' '}
+                {paymentsEnabled
+                  ? "Preview a track for free; each full download is a separate payment for that file. After that file's purchase you may optionally save the paid render to your cloud — never preview files, never to Stripe."
+                  : 'Render full length, download, split stems and export a whole batch to a folder with no account and no payment. Saving a render to a cloud project stays opt-in.'}{' '}
                 Recipes, share URLs, folder export and a remembered music library stay on this
                 device.
               </p>
@@ -510,7 +566,7 @@ function App() {
 
           <div className="flex flex-col items-end gap-2">
             <EngineBadge info={engineInfo} />
-            {entitlements.isAuthConfigured && (
+            {paymentsEnabled && entitlements.isAuthConfigured && (
               <form
                 className="flex flex-wrap items-center justify-end gap-2"
                 onSubmit={(event) => {
@@ -553,7 +609,7 @@ function App() {
                 )}
               </form>
             )}
-            {entitlements.authNotice && (
+            {paymentsEnabled && entitlements.authNotice && (
               <p className="max-w-xs text-right text-[11px] text-slate-500">{entitlements.authNotice}</p>
             )}
             <a
@@ -583,7 +639,7 @@ function App() {
         )}
 
         {privacyOpen ? (
-          <PrivacyPanel onClose={closePrivacy} />
+          <PrivacyPanel onClose={closePrivacy} paymentsEnabled={paymentsEnabled} />
         ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="space-y-6">
@@ -616,34 +672,36 @@ function App() {
                     </button>
                   )}
 
-                  {paidCompleted.length > 1 && (
+                  {exportableCompleted.length > 1 && (
                     <button
                       type="button"
+                      data-testid="download-all"
                       onClick={() =>
-                        paidCompleted.forEach((job, index) =>
+                        exportableCompleted.forEach((job, index) =>
                           job.result
-                            ? setTimeout(() => void downloadPaidJob(job), index * 350)
+                            ? setTimeout(() => void downloadJob(job), index * 350)
                             : undefined
                         )
                       }
                       className="flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-white/30"
                     >
                       <Download className="h-4 w-4" />
-                      Download all ({paidCompleted.length} paid)
+                      Download all ({exportableCompleted.length}
+                      {paymentsEnabled ? ' paid' : ''})
                     </button>
                   )}
 
-                  {unpaidCompleted.length > 0 && (
+                  {paymentsEnabled && lockedCompleted.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void payForJobs(unpaidCompleted)}
+                      onClick={() => void payForJobs(lockedCompleted)}
                       className="flex items-center gap-2 rounded-xl border border-amber-400/40 px-4 py-2.5 text-sm font-medium text-amber-100 transition-colors hover:border-amber-300/60"
                     >
-                      Pay for {unpaidCompleted.length} file{unpaidCompleted.length === 1 ? '' : 's'}
+                      Pay for {lockedCompleted.length} file{lockedCompleted.length === 1 ? '' : 's'}
                     </button>
                   )}
 
-                  {paidCompleted.length > 0 && (
+                  {exportableCompleted.length > 0 && (
                     <button
                       type="button"
                       onClick={() => void saveCompletedToFolder()}
@@ -699,17 +757,18 @@ function App() {
                     onOverride={queue.setJobOverride}
                     onExportStems={(target) => void exportStems(target)}
                     stemsBusy={stemsJobId === job.id}
+                    paymentsEnabled={paymentsEnabled}
                     downloadLocked={!isJobEntitled(job)}
-                    needsFullEncode={jobNeedsFullEncode(job, isJobEntitled(job))}
+                    needsFullEncode={jobNeedsFullEncode(job, isJobEntitled(job), paymentsEnabled)}
                     onEncodeFull={(target) => queue.retry(target.id)}
-                    onPay={(target) => void payForJobs([target])}
+                    onPay={paymentsEnabled ? (target) => void payForJobs([target]) : undefined}
                     onDevUnlock={unlockDevJob}
                     devUnlockEnabled={entitlements.isDevUnlockEnabled}
-                    onDownload={(target) => void downloadPaidJob(target)}
+                    onDownload={(target) => void downloadJob(target)}
                     cloudLocked={!isJobEntitled(job)}
                     cloudStatus={cloud.statusFor(job.queueUseId)}
                     cloudQuota={cloud.configured ? cloud.quota : null}
-                    onSaveToCloud={(target) => void savePaidJobToCloud(target)}
+                    onSaveToCloud={(target) => void saveJobToCloud(target)}
                     onDownloadAndCloud={(target) => void downloadAndSaveToCloud(target)}
                     onDeleteFromCloud={(target) => void deleteFromCloud(target)}
                   />
@@ -722,16 +781,7 @@ function App() {
               mode={historyMode}
               downloadableIds={storedRenders}
               entitledIds={
-                new Set(
-                  history
-                    .filter((entry) => {
-                      if (entry.queue_use_id && entry.file_identity) {
-                        return entitlements.isEntitled(entry.queue_use_id, entry.file_identity);
-                      }
-                      return Boolean(entry.entitled);
-                    })
-                    .map((entry) => entry.id)
-                )
+                new Set(history.filter(isHistoryEntryUnlocked).map((entry) => entry.id))
               }
               onDownload={downloadFromHistory}
               onClear={async () => {
@@ -750,16 +800,19 @@ function App() {
               kind={cloud.kind}
               hostedAvailable={cloud.hostedAvailable}
               signedIn={cloud.signedIn}
-              userEmail={entitlements.userEmail}
+              userEmail={cloud.userEmail}
               quota={cloud.quota}
               connectError={cloud.connectError}
-              authNotice={entitlements.authNotice}
+              authNotice={cloud.authNotice}
+              paymentsEnabled={paymentsEnabled}
+              credentials={cloud.credentials}
               onSaveByo={cloud.saveByo}
               onUseLocal={cloud.useLocal}
               onUseHosted={cloud.useHosted}
               onDisconnect={cloud.disconnect}
-              onSignIn={(email) => void entitlements.signIn(email)}
-              onSignOut={() => void entitlements.signOut()}
+              onSignIn={(email) => void cloud.signIn(email)}
+              onSignOut={() => void cloud.signOut()}
+              onTestConnection={cloud.testConnection}
             />
             <section className="panel p-6">
               <h2 className="mb-6 text-lg font-semibold text-slate-100">Render settings</h2>
@@ -792,9 +845,11 @@ function App() {
 
         <footer className="mt-12 border-t border-white/5 pt-6 text-center text-xs text-slate-600">
           <p>
-            Powered by FFmpeg compiled to WebAssembly. Preview stays on this device. Audio is
-            never sent to Stripe. After a per-file purchase you may opt in to store that paid
-            render in your cloud. Preview files never upload.{' '}
+            Powered by FFmpeg compiled to WebAssembly. Every render stays on this device unless
+            you press Save to my cloud.{' '}
+            {paymentsEnabled
+              ? 'Audio is never sent to Stripe. After a per-file purchase you may opt in to store that paid render in your cloud. Preview files never upload.'
+              : 'There is no paywall in this build: full-length renders, downloads, stems and folder export need no account.'}{' '}
             <a
               href="#privacy"
               className="text-slate-400 underline underline-offset-2 hover:text-cyan-300"

@@ -1,7 +1,8 @@
 /**
- * Payments are optional, like Supabase. The app must boot with no env vars;
- * downloads simply stay locked (fail closed) until Stripe + Supabase exist
- * or an explicit dev unlock flag is set.
+ * Payments are optional, like Supabase, and the whole gate is off unless
+ * `VITE_PAYMENTS_ENABLED` is set. With it off the app previews, downloads and
+ * exports full-length renders with no account and no env vars. With it on the
+ * per-file gate from `docs/PAYMENTS.md` applies and fails closed.
  */
 
 export function envFlag(value: string | undefined | null): boolean {
@@ -15,6 +16,7 @@ function present(value: string | undefined | null): boolean {
 }
 
 export interface PaymentsEnv {
+  VITE_PAYMENTS_ENABLED?: string;
   VITE_SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   VITE_STRIPE_PRICE_ID?: string;
@@ -28,7 +30,16 @@ function readEnv(env?: PaymentsEnv): PaymentsEnv {
   return meta;
 }
 
-/** Explicit test/dev bypass. Defaults OFF so production fails closed. */
+/**
+ * The single switch for the whole per-file gate. Defaults OFF: preview,
+ * full-length encode, download, stems, folder export and My Cloud are all
+ * free. Set `VITE_PAYMENTS_ENABLED=true` to restore the Slice F behaviour.
+ */
+export function isPaymentsEnabled(env?: PaymentsEnv): boolean {
+  return envFlag(readEnv(env).VITE_PAYMENTS_ENABLED);
+}
+
+/** Explicit test/dev bypass. Defaults OFF so an enabled gate fails closed. */
 export function isPaymentsDevUnlock(env?: PaymentsEnv): boolean {
   return envFlag(readEnv(env).VITE_PAYMENTS_DEV_UNLOCK);
 }

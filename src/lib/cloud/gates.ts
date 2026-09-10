@@ -12,14 +12,19 @@ export function decideCloudUpload(input: {
   byteLength?: number;
   authenticated: boolean;
   configured: boolean;
+  /** Off removes the paid/preview refusals; ownership and identity remain. */
+  paymentsEnabled?: boolean;
 }): CloudUploadDecision {
+  const paymentsEnabled = input.paymentsEnabled ?? true;
   if (!input.configured) return { allowed: false, reason: 'not-configured' };
   if (!input.authenticated) return { allowed: false, reason: 'unauthenticated' };
   if (!input.queueUseId?.trim() || !input.fileIdentity?.trim()) {
     return { allowed: false, reason: 'missing-identity' };
   }
-  if (!input.entitled) return { allowed: false, reason: 'unpaid' };
-  if (input.previewSeconds > 0) return { allowed: false, reason: 'preview' };
+  if (paymentsEnabled) {
+    if (!input.entitled) return { allowed: false, reason: 'unpaid' };
+    if (input.previewSeconds > 0) return { allowed: false, reason: 'preview' };
+  }
   if (!input.byteLength || input.byteLength <= 0) {
     return { allowed: false, reason: 'missing-audio' };
   }
@@ -28,7 +33,7 @@ export function decideCloudUpload(input: {
 
 export function decideCloudUploadFromJob(
   input: CloudUploadInput,
-  options: { authenticated: boolean; configured: boolean }
+  options: { authenticated: boolean; configured: boolean; paymentsEnabled?: boolean }
 ): CloudUploadDecision {
   return decideCloudUpload({
     entitled: input.entitled,
@@ -38,6 +43,7 @@ export function decideCloudUploadFromJob(
     byteLength: input.data.byteLength,
     authenticated: options.authenticated,
     configured: options.configured,
+    paymentsEnabled: options.paymentsEnabled,
   });
 }
 

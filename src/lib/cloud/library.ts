@@ -13,6 +13,8 @@ import {
 export interface CloudLibraryOptions {
   userId: string | null;
   configured: boolean;
+  /** Mirrors `VITE_PAYMENTS_ENABLED`; off drops the paid/preview refusals. */
+  paymentsEnabled?: boolean;
 }
 
 /**
@@ -59,6 +61,7 @@ export class CloudLibrary {
     return decideCloudUploadFromJob(input, {
       authenticated: Boolean(this.options.userId),
       configured: this.configured,
+      paymentsEnabled: this.options.paymentsEnabled ?? true,
     });
   }
 

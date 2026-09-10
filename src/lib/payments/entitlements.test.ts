@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { envFlag, isPaymentsDevUnlock } from './config';
+import { envFlag, isPaymentsDevUnlock, isPaymentsEnabled } from './config';
 import {
   buildDevGrant,
   buildServerGrant,
@@ -9,8 +9,14 @@ import {
   readGrantCache,
   upsertGrant,
 } from './entitlements';
-import { encodeOptionsForJob, jobIsEntitled, paidJobs } from './gates';
-import { DEFAULT_OPTIONS } from '../../audio/codecs';
+import {
+  encodeOptionsForJob,
+  jobIsEntitled,
+  jobNeedsFullEncode,
+  paidJobs,
+  unpaidJobs,
+} from './gates';
+import { buildOutputFilename, DEFAULT_OPTIONS } from '../../audio/codecs';
 
 const paidServer = {
   allowed: true,
@@ -211,18 +217,87 @@ describe('paidJobs', () => {
       { queueUseId: 'use-b', fileIdentity: 'hash-b' },
     ];
     expect(
-      paidJobs(jobs, (queueUseId, fileIdentity) => entitled.has(`${queueUseId}::${fileIdentity}`))
+      paidJobs(
+        jobs,
+        (queueUseId, fileIdentity) => entitled.has(`${queueUseId}::${fileIdentity}`),
+        true
+      )
     ).toEqual([jobs[0]]);
-    expect(jobIsEntitled(jobs[1], () => false)).toBe(false);
+    expect(jobIsEntitled(jobs[1], () => false, true)).toBe(false);
+  });
+
+  it('exports everything once the gate is switched off', () => {
+    const jobs = [
+      { queueUseId: 'use-a', fileIdentity: 'hash-a' },
+      { queueUseId: 'use-b', fileIdentity: undefined },
+    ];
+    expect(paidJobs(jobs, () => false, false)).toEqual(jobs);
+    expect(unpaidJobs(jobs, () => false, false)).toEqual([]);
+    expect(jobIsEntitled(jobs[1], () => false, false)).toBe(true);
   });
 });
 
 describe('encodeOptionsForJob', () => {
   it('caps an unpaid Full encode to a 30s preview', () => {
-    const unpaid = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 0 }, false);
+    const unpaid = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 0 }, false, true);
     expect(unpaid.previewSeconds).toBe(30);
-    const paid = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 15 }, true);
+    const paid = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 15 }, true, true);
     expect(paid.previewSeconds).toBe(0);
+  });
+
+  it('encodes full length with the gate off and no entitlement', () => {
+    const full = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 0 }, false, false);
+    expect(full.previewSeconds).toBe(0);
+    expect(buildOutputFilename('track.wav', full)).not.toMatch(/preview/);
+  });
+
+  it('still honours a preview length the user picked themselves', () => {
+    const chosen = encodeOptionsForJob({ ...DEFAULT_OPTIONS, previewSeconds: 30 }, false, false);
+    expect(chosen.previewSeconds).toBe(30);
+  });
+});
+
+describe('jobNeedsFullEncode', () => {
+  const preview = {
+    options: { ...DEFAULT_OPTIONS, previewSeconds: 30 },
+    result: { blob: new Blob(['x']) },
+  } as Parameters<typeof jobNeedsFullEncode>[0];
+
+  it('asks a paid preview to re-encode while the gate is on', () => {
+    expect(jobNeedsFullEncode(preview, true, true)).toBe(true);
+  });
+
+  it('never asks for a second pass while the gate is off', () => {
+    expect(jobNeedsFullEncode(preview, true, false)).toBe(false);
+  });
+});
+
+describe('stale entitlement state', () => {
+  it('is ignored entirely once payments are disabled', () => {
+    const storage = window.localStorage;
+    storage.clear();
+    upsertGrant(storage, buildDevGrant('use-old', 'hash-old', 1000));
+    // A grant left over from a paywalled build must not decide anything now.
+    expect(jobIsEntitled({ queueUseId: 'use-old', fileIdentity: 'hash-old' }, () => false, false)).toBe(
+      true
+    );
+    expect(jobIsEntitled({ queueUseId: 'use-new', fileIdentity: 'hash-new' }, () => false, false)).toBe(
+      true
+    );
+    expect(readGrantCache(storage)).toHaveLength(1);
+  });
+});
+
+describe('payments master switch', () => {
+  it('defaults off so a fresh clone can download', () => {
+    expect(isPaymentsEnabled({})).toBe(false);
+    expect(isPaymentsEnabled({ VITE_PAYMENTS_ENABLED: undefined })).toBe(false);
+    expect(isPaymentsEnabled({ VITE_PAYMENTS_ENABLED: 'false' })).toBe(false);
+  });
+
+  it('turns the per-file gate back on with one variable', () => {
+    expect(isPaymentsEnabled({ VITE_PAYMENTS_ENABLED: 'true' })).toBe(true);
+    expect(isPaymentsEnabled({ VITE_PAYMENTS_ENABLED: '1' })).toBe(true);
   });
 });
 

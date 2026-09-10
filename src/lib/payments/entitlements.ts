@@ -11,7 +11,8 @@ export type ExportDenyReason =
   | 'consumed'
   | 'mismatch';
 
-export type ExportAllowReason = 'paid' | 'cached' | 'dev';
+/** `free` is only ever returned while `VITE_PAYMENTS_ENABLED` is off. */
+export type ExportAllowReason = 'paid' | 'cached' | 'dev' | 'free';
 
 export type ExportDecision =
   | { allowed: true; reason: ExportAllowReason }
