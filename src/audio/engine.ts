@@ -105,7 +105,6 @@ class AudioEngine {
   private activeLogHandler: ((line: string) => void) | null = null;
   private cancelled = false;
   private running = false;
-  private probing = false;
   private runTickets = 0;
   private opChain: Promise<void> = Promise.resolve();
 
@@ -233,8 +232,6 @@ class AudioEngine {
       return null;
     }
 
-    this.probing = true;
-
     const inputName = `probe_${Date.now()}${extensionOf(file.name)}`;
     const captured: string[] = [];
     const previous = this.activeLogHandler;
@@ -271,7 +268,6 @@ class AudioEngine {
       return null;
     } finally {
       this.activeLogHandler = previous;
-      this.probing = false;
     }
   }
 
