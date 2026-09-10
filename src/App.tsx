@@ -11,6 +11,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { DropZone } from './components/DropZone';
+import { LibraryFolder } from './components/LibraryFolder';
 import { EngineBadge } from './components/EngineBadge';
 import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
@@ -236,8 +237,8 @@ function App() {
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
                 Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
-                your browser. Nothing is uploaded anywhere. Recipes, share URLs and folder export stay
-                on this device.
+                your browser. Nothing is uploaded anywhere. Recipes, share URLs, folder export and a
+                remembered music library stay on this device.
               </p>
             </div>
           </div>
@@ -274,6 +275,7 @@ function App() {
           <div className="space-y-6">
             <section className="panel p-6">
               <DropZone onFiles={queue.addFiles} disabled={queue.isProcessing} />
+              <LibraryFolder onFiles={queue.addFiles} disabled={queue.isProcessing} />
 
               {queue.jobs.length > 0 && (
                 <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-white/10 pt-5">
@@ -356,8 +358,9 @@ function App() {
                 <Sparkles className="h-8 w-8 text-slate-600" />
                 <h2 className="text-lg font-semibold text-slate-300">The queue is empty</h2>
                 <p className="max-w-md text-sm leading-relaxed text-slate-500">
-                  Add one or more tracks to build a batch. Queued files survive a refresh.
-                  Every file is upmixed and re-encoded locally with FFmpeg compiled to WebAssembly.
+                  Add files, or remember a music folder to re-open later. Queued files survive a
+                  refresh. Every file is upmixed and re-encoded locally with FFmpeg compiled to
+                  WebAssembly.
                 </p>
               </section>
             ) : (
