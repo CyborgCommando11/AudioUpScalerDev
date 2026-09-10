@@ -6,7 +6,7 @@ This is product, not an optional flavour. Do not ship a global `isPremium` flag,
 
 Lifetime license and subscription are later **maybes**. They are not the v1 model.
 
-**Do not implement Stripe or entitlements in the Slice A queue-stability work.** This file is the plan.
+**Do not implement Stripe or entitlements in the Slice A queue-stability work.** This file is the commerce spec. Slice F implements it.
 
 ---
 
@@ -121,17 +121,17 @@ The app still boots with no environment variables. Payments simply stay unavaila
 
 ---
 
-## Backend sketch (not built yet)
+## Backend
 
-There is no app server today. Entitlements cannot be trusted if they are checked only in the browser.
+There is no separate app server. Entitlements cannot be trusted if they are checked only in the browser.
 
 - **Auth:** Supabase magic-link / email. Required before Checkout. Restore purchase = sign in again and read `entitlements` via RLS.
 - **Processor:** Stripe Checkout + webhook signature verification on a Supabase Edge Function. Taxes: Stripe Tax. No crypto-only gate.
-- **Edge Function `create-checkout-session`** (authenticated): accepts one or more `{ queue_use_id, file_identity, filename }` line items; returns a Checkout URL. Stripe idempotency key: `checkout:{user_id}:{sorted queue_use_ids}`.
-- **Edge Function `stripe-webhook`:** raw body + `Stripe-Signature`. On `checkout.session.completed`, upsert one `paid` row per line item. Never trust the browser to mark paid.
-- **Edge Function `can-export`:** `{ queue_use_id, file_identity }` → allow / deny. Fail closed.
+- **Edge Function `create-checkout-session`** (authenticated): accepts one or more `{ queue_use_id, file_identity, filename }` line items; returns a Checkout URL. Stripe idempotency key: `checkout:{user_id}:{sorted queue_use_ids}`. Writes `pending` rows. Returns HTTP 501 with the documented body when Stripe secrets are missing.
+- **Edge Function `stripe-webhook`:** raw body + `Stripe-Signature`. On `checkout.session.completed`, upsert one `paid` row per line item. Never trust the browser to mark paid. `supabase/config.toml` sets `verify_jwt = false` for this function. Returns HTTP 501 with a documented payload when webhook secrets are missing.
+- **Edge Function `can-export`:** `{ queue_use_id, file_identity }` → allow / deny. Fail closed. A paid check also returns a signed, expiring grant for the offline cache.
 
-Suggested `entitlements` table (per user, per use — not `kind: studio`):
+`entitlements` table (per user, per use — not `kind: studio`):
 
 | Column | Role |
 | --- | --- |
@@ -150,6 +150,8 @@ Suggested `entitlements` table (per user, per use — not `kind: studio`):
 Unique: `(user_id, queue_use_id)`. Unique: `stripe_checkout_session_id` (nullable until paid). RLS: a user can read only their rows. Writes from the webhook use the service role.
 
 `consumed` is optional: set when the user clears the job if you want the server to match the “each time” rule even if a stale client retries the old `queue_use_id`. A restored queue must **not** consume.
+
+A **dev/test bypass** (`VITE_PAYMENTS_DEV_UNLOCK`) writes a local grant for one `queue_use_id`. It defaults OFF. Production without Stripe stays fail-closed: preview works, downloads stay locked.
 
 This is end-user checkout, not a Cloud Agent paying for APIs. Do not implement Stripe/x402 agent-pay plugins.
 

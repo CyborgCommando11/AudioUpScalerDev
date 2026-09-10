@@ -93,43 +93,21 @@ This is the original “first add from music library refreshes” follow-through
 
 ---
 
-## Slice F — Payments: preview free, pay per file to download (plan only)
+## Slice F — Payments: preview free, pay per file to download (done)
 
-Users may preview for free. **Each file’s full download is a separate paid gate.** One payment unlocks that job/file only — not a global `isPremium` flag, not a lifetime license, not a subscription. Full rules, identity hash, batch line items, and no-double-charge cases: [`docs/PAYMENTS.md`](PAYMENTS.md). **Do not implement Stripe in the Slice A PR.**
+Shipped on `agent/per-file-payments-26a1`. Preview stays free and local. **Each file’s full download is a separate paid gate.** Not a global `isPremium` flag, not a lifetime license, not a subscription.
 
-### Constraints
+- Preview encode at 15 / 30 / 60 seconds (unpaid “Full” still writes a 30s preview).
+- Entitlement identity: `SHA-256(source bytes + codec|layout|rate|preset)` plus a persisted `queue_use_id`.
+- Restored queue keeps the same `queue_use_id` (paid jobs stay unlocked). Cleared then re-queued mints a new id.
+- Batch of N = N line items / N entitlements. Download all and save-to-folder include paid items only.
+- Locked until that file is paid: Download, Download all, history full-file download, save-to-folder, Save to My Cloud (Slice G remains a plan-only lock).
+- Fail closed: missing identity, missing auth, offline without a signed cache, or a non-paid row keeps the control locked.
+- Offline: cache a signed, expiring grant for that `queue_use_id` only; re-validate when online.
+- Stripe Checkout + Supabase Auth / `entitlements` RLS / Edge Functions (`create-checkout-session`, `stripe-webhook`, `can-export`). A full live webhook is environment-dependent; the client lock/unlock path is complete. `VITE_PAYMENTS_DEV_UNLOCK` is an explicit test bypass and defaults OFF.
+- Audio never goes to Stripe. No x402 agent-pay. No lifetime Studio unlock.
 
-- There is no app server today. Entitlements cannot be trusted if they are checked only in the client.
-- Backend: Supabase (Auth + tables + Edge Functions). Processor: Stripe (or equivalent). Webhooks verify signatures server-side.
-- Preview stays fully local: decode, upmix, A/B player, meters. Never upload audio to collect payment.
-- Until **that file** is entitled: Process may run, but output is preview-capped (existing `previewSeconds` 15 / 30 / 60). Download, Download all (paid items only), history full-file download, save-to-folder, and Save to My Cloud are locked. `ComparePlayer` can play the preview. Copy is honest — no fake “download” that silently truncates.
-- After **that file’s** payment: unlock full-length encode and download of the `ArrayBuffer` already on-device (or re-encode the full file locally). Audio still does not go to Stripe.
-- Bind entitlement to `SHA-256(source bytes + codec|layout|rate|preset)` plus a persisted `queue_use_id` so a restored queue stays unlocked and a cleared + re-queued file charges again. Job id alone is too fragile.
-- Batch of N files = N entitlements. One Checkout with N line items is OK; paying for 1 must not unlock the other N−1.
-- Same job: failed checkout must not double-charge; retry of a failed encode after payment must not charge again.
-- Client fails closed: if entitlement cannot be verified, downloads stay locked.
-- Offline: cache a signed per-file entitlement with expiry; re-validate when online. A cached grant must not unlock a newly queued file.
-- Accessibility and taxes: Stripe Tax; no crypto-only gate.
-- This is end-user checkout, not a Cloud Agent paying for APIs. Do not implement Stripe/x402 agent-pay plugins.
-
-### Recommended commerce (default)
-
-**Default: per-file Checkout** — each use of a file for a full download is its own paid entitlement. See [`docs/PAYMENTS.md`](PAYMENTS.md).
-
-Later maybes (not v1, not the default):
-
-- Lifetime “Studio unlock” (account + device license).
-- Subscription (monthly / annual).
-- Pay-what-you-want or credits after the per-file model exists.
-
-Restore purchase via magic-link / email (Supabase Auth): sign-in returns the user’s **per-file** entitlement rows, not an account-wide premium flag. Stripe Customer Portal for receipts and refunds. Gift codes and studio seats later.
-
-### Suggested backend sketch (not built yet)
-
-- `entitlements` table: `user_id`, `queue_use_id`, `file_identity`, `status` (`pending` \| `paid` \| `failed`), Stripe session ids — **not** `kind: studio`. Schema in [`docs/PAYMENTS.md`](PAYMENTS.md).
-- Edge Function `create-checkout-session` (authenticated; one or more line items).
-- Edge Function `stripe-webhook` (raw body + signature verification; never trust the browser).
-- Client reads per-file entitlement through RLS; download buttons call a `can-export` function that fails closed.
+Canonical rules: [`docs/PAYMENTS.md`](PAYMENTS.md).
 
 ---
 
