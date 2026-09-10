@@ -28,18 +28,18 @@ Out of scope for Slice A: payments, Stripe, audio upload, new engines, new spati
 
 ---
 
-## Slice B — Spatial desk (this PR)
+## Slice B — Spatial desk (done)
 
-A mixing desk for the existing engines, still patch-only settings.
+Shipped on `agent/spatial-fine-tuning-26a1`. A mixing desk for the existing engines, still patch-only settings.
 
 - Front width and centre extract.
-- Independent rear vs side level and delay.
+- Independent rear vs side level and delay (defaults remain 18 ms rear / 9 ms side).
 - Surround HPF separate from LFE LPF; surround LPF; optional front HPF.
-- Phase invert; surround reverb (`aecho`); LFE slope.
-- Mute / solo on `ChannelMeter`.
-- Named snapshots: Film, Music, Night, Dialogue, Club.
-- Import / export spatial JSON.
-- `ComparePlayer` A/B of two spatial snapshots.
+- Phase invert; surround reverb (`aecho` mix / delay / decay); LFE slope.
+- Named snapshots: Film, Music, Night, Dialogue, Club — stored like settings, applied as patches.
+- Reset this engine vs reset all spatial; import / export spatial JSON.
+- Matrix honours width, extract, levels and polarity; delay / crossovers / echo stay cinematic (documented in the UI).
+- ChannelMeter mute / solo is a reading aid only. ComparePlayer can A/B two completed snapshot renders.
 
 ---
 
@@ -171,7 +171,7 @@ Keep existing history **metadata** sync separate from audio blob sync. A cloud f
 | Slice | Ships when |
 | --- | --- |
 | A | Adding a large library track does not crash the tab; refresh restores the queue; first Process is not a cold core fetch; picker `change` is tested. |
-| B | Spatial snapshots round-trip as JSON; A/B compares two snapshots; meters mute/solo. |
+| B | Spatial snapshots round-trip as JSON; mix-desk knobs drive matrix + cinematic graphs; named snapshots apply as patches; meters mute/solo; ComparePlayer can A/B two snapshot renders. |
 | C | At least Dialogue/Night, Music/Concert, and bass-managed Direct, without trademarked names. |
 | D | Presets + share URLs + folder export work offline with no env vars. |
 | E | Remembered folder works; a media-server plugin is optional and downloads into the tab. |
