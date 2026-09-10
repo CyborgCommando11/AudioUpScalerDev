@@ -1,6 +1,6 @@
 # AudioUpScaler product roadmap
 
-Living plan for the local-first upmixer. Preview processing stays on the device. Payment unlocks export. Cloud upload is opt-in after purchase, never required to audition a track.
+Living plan for the local-first upmixer. Preview processing stays on the device. **Each file’s full download is a separate paid gate** (not a lifetime Studio unlock). Cloud upload is opt-in after **that file’s** purchase, never required to audition a track. Canonical commerce spec: [`docs/PAYMENTS.md`](PAYMENTS.md).
 
 Identity that must not change:
 
@@ -83,59 +83,62 @@ No Spotify or YouTube ingest.
 
 ---
 
-## Slice F — Payments: preview free, pay to download (plan only)
+## Slice F — Payments: preview free, pay per file to download (plan only)
 
-Users may use the app to preview. Downloading the full render to local disk requires payment. **Do not implement in the Slice A PR.**
+Users may preview for free. **Each file’s full download is a separate paid gate.** One payment unlocks that job/file only — not a global `isPremium` flag, not a lifetime license, not a subscription. Full rules, identity hash, batch line items, and no-double-charge cases: [`docs/PAYMENTS.md`](PAYMENTS.md). **Do not implement Stripe in the Slice A PR.**
 
 ### Constraints
 
 - There is no app server today. Entitlements cannot be trusted if they are checked only in the client.
 - Backend: Supabase (Auth + tables + Edge Functions). Processor: Stripe (or equivalent). Webhooks verify signatures server-side.
 - Preview stays fully local: decode, upmix, A/B player, meters. Never upload audio to collect payment.
-- Until entitled: Process may run, but output is preview-capped (existing `previewSeconds` 15 / 30 / 60). Download, Download all, history download, and save-to-folder are locked. `ComparePlayer` can play the preview. Copy is honest — no fake “download” that silently truncates.
-- After payment: unlock full-length encode and download of the `ArrayBuffer` already on-device (or re-encode the full file locally). Audio still does not go to Stripe.
+- Until **that file** is entitled: Process may run, but output is preview-capped (existing `previewSeconds` 15 / 30 / 60). Download, Download all (paid items only), history full-file download, save-to-folder, and Save to My Cloud are locked. `ComparePlayer` can play the preview. Copy is honest — no fake “download” that silently truncates.
+- After **that file’s** payment: unlock full-length encode and download of the `ArrayBuffer` already on-device (or re-encode the full file locally). Audio still does not go to Stripe.
+- Bind entitlement to `SHA-256(source bytes + codec|layout|rate|preset)` plus a persisted `queue_use_id` so a restored queue stays unlocked and a cleared + re-queued file charges again. Job id alone is too fragile.
+- Batch of N files = N entitlements. One Checkout with N line items is OK; paying for 1 must not unlock the other N−1.
+- Same job: failed checkout must not double-charge; retry of a failed encode after payment must not charge again.
 - Client fails closed: if entitlement cannot be verified, downloads stay locked.
-- Offline: cache a signed entitlement with expiry; re-validate when online.
+- Offline: cache a signed per-file entitlement with expiry; re-validate when online. A cached grant must not unlock a newly queued file.
 - Accessibility and taxes: Stripe Tax; no crypto-only gate.
 - This is end-user checkout, not a Cloud Agent paying for APIs. Do not implement Stripe/x402 agent-pay plugins.
 
 ### Recommended commerce (default)
 
-**Default: one-time “Studio unlock”** — a lifetime license tied to account + device — **plus optional per-track credits** for people who do not want a license.
+**Default: per-file Checkout** — each use of a file for a full download is its own paid entitlement. See [`docs/PAYMENTS.md`](PAYMENTS.md).
 
-Alternatives to keep on the table:
+Later maybes (not v1, not the default):
 
-- Subscription (monthly / annual) for people who want receipts and easy refunds.
-- Pay-per-download only.
-- Pay-what-you-want after the first unlock (Bandcamp-like, see extras).
+- Lifetime “Studio unlock” (account + device license).
+- Subscription (monthly / annual).
+- Pay-what-you-want or credits after the per-file model exists.
 
-Restore purchase via magic-link / email (Supabase Auth). Stripe Customer Portal for receipts and refunds. Gift codes and studio seats later.
+Restore purchase via magic-link / email (Supabase Auth): sign-in returns the user’s **per-file** entitlement rows, not an account-wide premium flag. Stripe Customer Portal for receipts and refunds. Gift codes and studio seats later.
 
 ### Suggested backend sketch (not built yet)
 
-- `entitlements` table: `user_id`, `kind` (`studio` | `credits`), `credits_remaining`, `expires_at`, `stripe_customer_id`.
-- Edge Function `create-checkout-session` (authenticated).
+- `entitlements` table: `user_id`, `queue_use_id`, `file_identity`, `status` (`pending` \| `paid` \| `failed`), Stripe session ids — **not** `kind: studio`. Schema in [`docs/PAYMENTS.md`](PAYMENTS.md).
+- Edge Function `create-checkout-session` (authenticated; one or more line items).
 - Edge Function `stripe-webhook` (raw body + signature verification; never trust the browser).
-- Client reads entitlement through RLS; download buttons call a `can-export` function that fails closed.
+- Client reads per-file entitlement through RLS; download buttons call a `can-export` function that fails closed.
 
 ---
 
-## Slice G — Easy Supabase “My Cloud” after purchase (plan only)
+## Slice G — Easy Supabase “My Cloud” after that file’s purchase (plan only)
 
-After purchase, users may optionally upload the paid full render to **their** cloud, not a shared app bucket by default. **Do not implement in the Slice A PR.**
+After **that file’s** purchase (per-file entitlement in [`docs/PAYMENTS.md`](PAYMENTS.md)), users may optionally upload that paid full render to **their** cloud, not a shared app bucket by default. Unpaid neighbours in a batch must not upload. **Do not implement in the Slice A PR.**
 
 ### Onboarding
 
 In-app **Connect your Supabase** wizard:
 
 - Project URL + anon key (already `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`).
-- One-click SQL pack in `supabase/migrations/` that creates Auth-ready tables: `entitlements`, `user_library` metadata, Storage bucket `renders` with RLS so `user_id` can only read/write their own objects.
+- One-click SQL pack in `supabase/migrations/` that creates Auth-ready tables: per-file `entitlements` (see [`docs/PAYMENTS.md`](PAYMENTS.md)), `user_library` metadata, Storage bucket `renders` with RLS so `user_id` can only read/write their own objects.
 
 Two modes:
 
 | Mode | Who stores the audio | Notes |
 | --- | --- | --- |
-| **Hosted** | The app’s Supabase project | User signs in. Paid renders can sync to their library. This **is** uploading audio they chose to store — opt-in, after purchase, never for preview files. |
+| **Hosted** | The app’s Supabase project | User signs in. **Per-file** paid renders can sync to their library. This **is** uploading audio they chose to store — opt-in, after that file’s purchase, never for preview files. |
 | **BYO Supabase** | The user’s project | Paste their credentials. This is the easy integration platform. Ship a copy-paste migration and a checklist: enable Storage, Auth email, RLS policies. |
 
 ### UI
@@ -172,5 +175,5 @@ Keep existing history **metadata** sync separate from audio blob sync. A cloud f
 | C | At least Dialogue/Night, Music/Concert, and bass-managed Direct, without trademarked names. |
 | D | Presets + share URLs + folder export work offline with no env vars. |
 | E | Remembered folder works; a media-server plugin is optional and downloads into the tab. |
-| F | Preview is free and local; download is locked until a server-verified entitlement; fail closed. |
-| G | Paid users can opt in to hosted or BYO cloud; preview files never upload; local download still works when sync fails. |
+| F | Preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. See [`docs/PAYMENTS.md`](PAYMENTS.md). |
+| G | A file may opt in to hosted or BYO cloud only after **that file’s** purchase; preview files never upload; local download still works when sync fails. |
