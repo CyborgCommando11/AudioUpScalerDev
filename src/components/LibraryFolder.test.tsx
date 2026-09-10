@@ -99,7 +99,7 @@ describe('LibraryFolder', () => {
 
     expect(onFiles).toHaveBeenCalledTimes(1);
     const added = onFiles.mock.calls[0][0] as File[];
-    expect(added.map((file) => file.name)).toEqual(['live.flac']);
+    expect(added.map((file) => file.name)).toEqual(['Album – live.flac']);
   });
 
   it('restores a remembered folder that still has permission', async () => {
