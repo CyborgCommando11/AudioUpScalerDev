@@ -16,6 +16,7 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
 - **Named recipes** — save engine + spatial desk + codec in this browser and apply them as a single patch. Copy a share URL that holds settings only, never audio.
 - **Save to folder** for album batches (`showDirectoryPicker`), with a download fallback when the picker is missing.
+- **Remembered music folder** — pick a library directory; this browser stores the handle and can re-open it later with `queryPermission` / `requestPermission` instead of the full picker. Browse and filter audio (including one album subfolder) into the queue. The file input stays as the fallback when File System Access is missing.
 - **Channel stems** — export 6 or 8 mono WAVs from a completed 5.1 / 7.1 render for a DAW.
 - **Metadata copy** — title, album and (when present) cover art are mapped into FLAC / ALAC / M4A.
 - **Headphone and speaker preview** — HRTF fold for headphones, or discrete 5.1 / 7.1 when the OS device reports enough channels.

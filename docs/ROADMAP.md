@@ -78,12 +78,18 @@ Out of scope: Stripe, audio upload, Slice E remembered folders / media-server pl
 
 ---
 
-## Slice E — Library integrations (later)
+## Slice E — Remember music folder (done)
 
-1. File System Access: remember a music folder, re-open without a picker every time.
-2. Optional Jellyfin / Navidrome / Plex plugin that downloads a chosen track into the tab.
+Shipped on `agent/library-folder-26a1`. Local-first; audio never uploads. Per-file payments stay plan-only (Slice F).
 
-No Spotify or YouTube ingest.
+- **Remember a music folder** via `showDirectoryPicker` with read permission.
+- Persist the directory handle in IndexedDB. A later visit uses `queryPermission` / `requestPermission` and re-opens the folder without the full picker when the browser allows it.
+- Browse and filter audio files in that folder plus one album / artist subfolder, then add them to the existing queue (`useJobQueue.addFiles`).
+- File-input DropZone stays as the fallback when File System Access is missing.
+
+This is the original “first add from music library refreshes” follow-through: permission + persisted handles + the queue IndexedDB from Slice A.
+
+**Later, optional — not the default:** a Jellyfin / Navidrome / Plex plugin that downloads a chosen track into the tab. No Spotify or YouTube ingest.
 
 ---
 
@@ -178,6 +184,6 @@ Keep existing history **metadata** sync separate from audio blob sync. A cloud f
 | B | Spatial snapshots round-trip as JSON; mix-desk knobs drive matrix + cinematic graphs; named snapshots apply as patches; meters mute/solo; ComparePlayer can A/B two snapshot renders. |
 | C | Dialogue/Night, Music/Concert, bass-managed Direct, decorrelated ambient, downmix-safe, passthrough remix, and Custom ship without trademarked names. |
 | D | Presets + share URLs + folder export work offline with no env vars. |
-| E | Remembered folder works; a media-server plugin is optional and downloads into the tab. |
+| E | Remembered folder works (picker, persisted handle, permission restore, filter into the queue). A media-server plugin stays optional and later. |
 | F | Preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. See [`docs/PAYMENTS.md`](PAYMENTS.md). |
 | G | A file may opt in to hosted or BYO cloud only after **that file’s** purchase; preview files never upload; local download still works when sync fails. |
