@@ -1,12 +1,35 @@
 # Per-file download payments
 
-Canonical commerce spec for AudioUpScaler. **Slice F implements this document.** Preview stays free and fully local. Each file’s full download is a separate paid gate. Each time the user uses the app for a file, they pay for that file.
+> **Status: implemented but disabled by default.** The whole gate described below sits behind one flag, `VITE_PAYMENTS_ENABLED`, which defaults to **false**. A fresh clone with no environment variables encodes full length and allows every export — Download, Download all, history download, save-to-folder, stems and Save to my cloud — with no payment, no account and no lock UI, and makes no entitlement request. Set `VITE_PAYMENTS_ENABLED=true` to restore exactly the per-file model in this document. It stays **per file**; it did not become a lifetime license.
+
+Canonical commerce spec for AudioUpScaler. Preview stays free and fully local. Each file’s full download is a separate paid gate. Each time the user uses the app for a file, they pay for that file.
 
 This is product, not an optional flavour. Do not ship a global `isPremium` flag, a lifetime Studio license as the default, or a subscription as the default.
 
 Lifetime license and subscription are later **maybes**. They are not the v1 model.
 
 **Do not implement Stripe or entitlements in the Slice A queue-stability work.** This file is the commerce spec. Slice F implements it.
+
+---
+
+## The switch
+
+`isPaymentsEnabled()` in `src/lib/payments/config.ts` reads `VITE_PAYMENTS_ENABLED` and is the only place the answer is derived. It is threaded as an explicit `paymentsEnabled` argument through the pure gates in `src/lib/payments/gates.ts`, `useEntitlements`, `useJobQueue`, `useCloudLibrary` and the components, so nothing re-reads the environment ad hoc and every gate can be tested in both states.
+
+| Surface | `VITE_PAYMENTS_ENABLED` unset / false (default) | true |
+| --- | --- | --- |
+| Encode length | Whatever the user picked, including Full | Free preview; unpaid "Full" is capped at 30 s |
+| Download / Download all / Both | Free | Locked per file until that file is paid |
+| History download | Free | Locked unless that row's `queue_use_id` + `file_identity` are entitled |
+| Save to folder / Stems | Free | Paid files only, re-encoded full length first |
+| Save to my cloud | Free, still opt-in per press | After that file's purchase only |
+| Entitlement network calls | None. No `can-export`, no auth listener, no Stripe module reached | As specified below |
+| Lock icons, "Pay to download", preview copy | Absent | Shown |
+| `VITE_PAYMENTS_DEV_UNLOCK` | Irrelevant — nothing to unlock | Test-only per-file bypass |
+
+Everything else — `src/lib/payments/*`, the `entitlements` table and its RLS, and the `create-checkout-session` / `stripe-webhook` / `can-export` Edge Functions — is unchanged and still in the tree, so turning the flag on is a one-variable change rather than a re-implementation.
+
+Persisted state from a payments-on build is ignored, not trusted, when the flag is off: a history row that carries `entitled: false` still downloads, and a cached grant cannot lock anything.
 
 ---
 
@@ -177,6 +200,8 @@ If any of these ship later, they grant entitlements by writing the same per-file
 ---
 
 ## Slice F done when
+
+Judged with `VITE_PAYMENTS_ENABLED=true`; with the flag off, points 2–5 are vacuous because nothing is locked.
 
 1. Preview is free and local; no audio is uploaded to collect payment.
 2. Every locked surface above checks a **per-file** server entitlement and fails closed.

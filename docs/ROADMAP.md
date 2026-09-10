@@ -93,9 +93,11 @@ This is the original “first add from music library refreshes” follow-through
 
 ---
 
-## Slice F — Payments: preview free, pay per file to download (done)
+## Slice F — Payments: preview free, pay per file to download (implemented but disabled by default)
 
-Shipped on `agent/per-file-payments-26a1`. Preview stays free and local. **Each file’s full download is a separate paid gate.** Not a global `isPremium` flag, not a lifetime license, not a subscription.
+Shipped on `agent/per-file-payments-26a1`, then switched off on `agent/paywall-off-cloud-setup-26a1`. **Status: implemented but disabled by default; enable with `VITE_PAYMENTS_ENABLED=true`.** With the flag off — the default for a fresh clone with no environment variables — full-length encodes and every export path are free, there is no lock UI, and no entitlement request is made. With it on, the behaviour below is exactly what runs: it is still **per file**, not a lifetime license and not a subscription.
+
+Preview stays free and local. **Each file’s full download is a separate paid gate.** Not a global `isPremium` flag, not a lifetime license, not a subscription.
 
 - Preview encode at 15 / 30 / 60 seconds (unpaid “Full” still writes a 30s preview).
 - Entitlement identity: `SHA-256(source bytes + codec|layout|rate|preset)` plus a persisted `queue_use_id`.
@@ -106,22 +108,26 @@ Shipped on `agent/per-file-payments-26a1`. Preview stays free and local. **Each 
 - Offline: cache a signed, expiring grant for that `queue_use_id` only; re-validate when online.
 - Stripe Checkout + Supabase Auth / `entitlements` RLS / Edge Functions (`create-checkout-session`, `stripe-webhook`, `can-export`). A full live webhook is environment-dependent; the client lock/unlock path is complete. `VITE_PAYMENTS_DEV_UNLOCK` is an explicit test bypass and defaults OFF.
 - Audio never goes to Stripe. No x402 agent-pay. No lifetime Studio unlock.
+- The whole gate hangs off `isPaymentsEnabled()` in `src/lib/payments/config.ts`, threaded as an explicit argument through the pure gates and the hooks. Nothing was deleted: `src/lib/payments/*`, the `entitlements` migration and the three Edge Functions are intact, and the test suite covers both states.
 
-Canonical rules: [`docs/PAYMENTS.md`](PAYMENTS.md).
+Canonical rules and the on/off matrix: [`docs/PAYMENTS.md`](PAYMENTS.md).
 
 ---
 
-## Slice G — Easy Supabase “My Cloud” after that file’s purchase (done)
+## Slice G — Easy Supabase “My Cloud” (done)
 
-Shipped on `agent/my-cloud-upload-26a1`. After **that file’s** purchase (per-file entitlement in [`docs/PAYMENTS.md`](PAYMENTS.md)), users may optionally upload that paid full render to **their** cloud. Unpaid neighbours in a batch must not upload. Preview files never upload. A cloud failure does not block local download.
+Shipped on `agent/my-cloud-upload-26a1`, with the setup flow rebuilt on `agent/paywall-off-cloud-setup-26a1`. Users may optionally upload a render they chose to store to **their** cloud. Preview files never upload. A cloud failure does not block local download. While payments are enabled the upload is additionally gated on **that file’s** purchase (per-file entitlement in [`docs/PAYMENTS.md`](PAYMENTS.md)) and unpaid neighbours in a batch must not upload; with payments off the only gate is the user pressing the button.
 
 ### Onboarding
 
 In-app **Connect your Supabase** wizard:
 
-- Project URL + anon key (`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` plus a runtime / `localStorage` BYO path so a user can paste a project without rebuilding).
-- Copy-paste SQL pack in `supabase/migrations/` (and the wizard): per-file `entitlements`, `user_library` metadata, Storage bucket `renders` with RLS so `user_id` can only read/write their own objects.
-- Checklist: enable Storage, Auth email, RLS. Never paste the service role key.
+- A three-path chooser with plain-language tradeoffs: **This browser** (no setup, the default), **Bring your own Supabase**, and **Hosted** when the build has env vars.
+- Project URL **or** bare project ref (`abc123` → `https://abc123.supabase.co`), whitespace and trailing slashes trimmed, with a live preview of the URL that will be used. Anon keys are shape-checked and a pasted service-role key is refused by name.
+- **Test connection** reports which step failed — bad URL, bad key, Auth off, missing bucket, missing table, RLS, CORS — instead of a generic error.
+- A live setup checklist: project reachable, Auth email on, `renders` bucket present, `user_library` present, can upload, can delete, each with a fix hint.
+- One-click copy of the whole SQL pack with a "what this creates" summary, plus a deep link to that project's SQL editor once the ref is known. `supabase/migrations/` stays the source of truth.
+- Mode and credentials are remembered locally; Disconnect or switching projects leaves the local library rows alone. Never paste the service role key.
 
 | Mode | Who stores the audio | Notes |
 | --- | --- | --- |
@@ -150,6 +156,18 @@ Shipped on `agent/layouts-eq-privacy-26a1`. Still local-first; per-file payments
 
 ---
 
+## Slice I — Payment gate off by default, easier My Cloud setup (done)
+
+Shipped on `agent/paywall-off-cloud-setup-26a1`.
+
+- **`VITE_PAYMENTS_ENABLED`, default false.** One switch derived in `src/lib/payments/config.ts` and threaded explicitly through the gates, `useEntitlements`, `useJobQueue`, `useCloudLibrary` and the components. Off means full-length encodes, Download, Download all, history download, save-to-folder, stems and Save to my cloud all work with no account and no env vars, no lock icons or payment copy anywhere, and no entitlement network call. Slice F's code, migrations and Edge Functions stay in the tree; the suite tests both states.
+- **Stale state is ignored, not trusted** — history rows written while payments were on cannot lock a payments-off build.
+- **My Cloud setup rebuilt** — see Slice G above: three-path chooser, URL-or-ref normalisation, Test connection with a live checklist, SQL pack copy and SQL-editor deep link, disconnect that keeps local rows.
+- **BYO sign-in fixed** — the magic link now goes through the *active* connection's client, so a pasted project actually gets a session instead of signing into the hosted project.
+- **Export bugs fixed** — folder export and stems re-encode a preview-capped paid render instead of writing preview bytes; the probed filter list reaches the encode so an EQ the core lacks can no longer be emitted; a `#privacy` hash no longer swallows a `?s=` settings token; the 4.0 mono back-centre carries the surround difference signal.
+
+---
+
 ## Other ideas
 
 - **Watermark-free previews** that are simply truncated (preferred) vs an audible watermark.
@@ -173,6 +191,7 @@ Shipped on `agent/layouts-eq-privacy-26a1`. Still local-first; per-file payments
 | C | Dialogue/Night, Music/Concert, bass-managed Direct, decorrelated ambient, downmix-safe, passthrough remix, and Custom ship without trademarked names. |
 | D | Presets + share URLs + folder export work offline with no env vars. |
 | E | Remembered folder works (picker, persisted handle, permission restore, filter into the queue). A media-server plugin stays optional and later. |
-| F | Preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. See [`docs/PAYMENTS.md`](PAYMENTS.md). |
-| G | A file may opt in to hosted or BYO cloud only after **that file’s** purchase; preview files never upload; local download still works when sync fails. |
+| F | With `VITE_PAYMENTS_ENABLED=true`: preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. Default off. See [`docs/PAYMENTS.md`](PAYMENTS.md). |
+| G | A file may opt in to hosted, BYO or this-browser storage on a press; preview files never upload; local download still works when sync fails; with payments on, only after **that file’s** purchase. |
 | H | 4.0 / 5.0 (no LFE, no sides) encode and meter; 3-band EQ plus optional REW import when the wasm core has `equalizer`; privacy panel from the footer; Pay / Save / lock announce paid vs locked. |
+| I | A fresh clone with no env vars renders full length and exports everywhere with no payment or account; the gate returns intact under one env var; the My Cloud wizard can diagnose its own connection. |

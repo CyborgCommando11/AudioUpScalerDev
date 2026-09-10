@@ -6,14 +6,14 @@ Upmix stereo tracks to 4.0, 5.0, 5.1 or 7.1 surround and re-encode them to high 
 
 - **Surround upmixing** from any stereo or mono source to 4.0, 5.0, 5.1 or 7.1, with engines that trade simplicity for spatial realism — Direct, Matrix, Cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-managed Direct, Downmix-safe, Passthrough remix, and Custom.
 - **House curve** — optional 3-band parametric EQ (and a simple REW-style import) applied before the upmix when the wasm core has `equalizer`.
-- **Privacy** — an in-app panel that states what never leaves the device versus what leaves after a per-file purchase and an opt-in My Cloud save.
+- **Privacy** — an in-app panel that states what never leaves the device versus what leaves on an opt-in My Cloud save.
 - **Spatial fine-tuning mix desk** — front width, centre extract, independent rear/side level and delay, separate surround HPF/LPF, optional front HPF, polarity invert, surround `aecho`, LFE slope, and named snapshots (Film, Music, Night, Dialogue, Club).
 - **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC, Opus and MP3.
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
 - **A/B preview player** that switches between the original and the render without losing the playhead, drawn over a waveform generated from the decoded audio.
 - **Per-channel meter** showing the peak level of every rendered channel, which is the clearest evidence that a surround field was synthesised rather than copied — the centre sits below the fronts and the low-passed LFE sits well below both.
-- **Preview for free, pay per file to download** — Process a 15 / 30 / 60 second preview locally. Each track’s full download is its own paid entitlement (not a lifetime license). Download, Download all, history, save-to-folder, and Save to my cloud stay locked until that file is paid.
-- **My Cloud (optional)** — After that file’s purchase, upload the paid full render to the app’s Supabase project or a BYO project pasted in the Connect wizard (URL + anon key, no rebuild). Preview files never upload. A cloud failure does not block local download. History metadata sync stays separate from the audio blob.
+- **No payment gate by default** — Full-length renders, Download, Download all, history downloads, save-to-folder, stems and Save to my cloud all work in a fresh clone with no environment variables and no account. The per-file Stripe gate is implemented but switched off; `VITE_PAYMENTS_ENABLED=true` turns it back on (free 15 / 30 / 60 second previews, each track's full download its own entitlement, never a lifetime license). See [`docs/PAYMENTS.md`](docs/PAYMENTS.md).
+- **My Cloud (optional)** — Upload a render you chose to store to the app's Supabase project, a project you paste in the Connect wizard (URL or bare project ref, no rebuild), or the "This browser" IndexedDB stand-in. The wizard copies its SQL pack in one click, deep-links your project's SQL editor, and has a **Test connection** button that reports exactly which of auth, bucket, table, upload and delete failed. See [`docs/MY_CLOUD.md`](docs/MY_CLOUD.md).
 - **Renders kept on disk** in IndexedDB, so entries in the history panel stay downloadable after a reload, with the oldest evicted once the store passes 512 MB.
 - **Runtime capability probing** — the app asks the loaded FFmpeg build which encoders it actually has and disables the rest instead of failing mid-render.
 - **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
@@ -98,13 +98,14 @@ cp .env.example .env
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | no | Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | no | Supabase anon key |
-| `VITE_STRIPE_PRICE_ID` | no | Stripe Price id for one file download |
+| `VITE_PAYMENTS_ENABLED` | no | Master switch for the per-file payment gate. **Defaults off**: every export is free. |
+| `VITE_STRIPE_PRICE_ID` | no | Stripe Price id for one file download. Only read when payments are enabled. |
 | `VITE_STRIPE_PUBLISHABLE_KEY` | no | Stripe publishable key (receipts / future Elements) |
-| `VITE_PAYMENTS_DEV_UNLOCK` | no | Test-only per-file unlock UI. Defaults off. |
+| `VITE_PAYMENTS_DEV_UNLOCK` | no | Test-only per-file unlock UI. Defaults off, and unnecessary while payments are off. |
 
 Without Supabase the app stores history in `localStorage` and shows a "This browser" badge. Users can also paste their own project URL + anon key at runtime (BYO) without rebuilding. Apply the SQL in `supabase/migrations/` to create `processing_history`, per-file `entitlements`, `user_library`, and the private `renders` Storage bucket (RLS: a user only reads/writes their own objects). See [`docs/MY_CLOUD.md`](docs/MY_CLOUD.md).
 
-Without Stripe, preview still works and full downloads stay locked. That is not a back door. Audio is never uploaded to Stripe.
+With `VITE_PAYMENTS_ENABLED` unset or false — the default — nothing in the app is gated: full-length encodes and every export path are free, no entitlement request is made, and no Stripe code is reached. With it true and Stripe unset, preview still works and full downloads stay locked. That is not a back door. Audio is never uploaded to Stripe.
 
 Edge Functions live in `supabase/functions/`: `create-checkout-session`, `stripe-webhook`, and `can-export`. See [`docs/PAYMENTS.md`](docs/PAYMENTS.md).
 
