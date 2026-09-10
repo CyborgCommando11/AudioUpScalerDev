@@ -38,6 +38,8 @@ export interface ProcessingOptions {
   /** 0 disables the optional front high-pass. */
   frontHpfHz: number;
   surroundPhaseInvert: boolean;
+  /** Wet mix for surround `aecho`. Echo is skipped when this or the delay is 0. */
+  surroundEchoMix: number;
   /** 0 disables `aecho` on the surrounds. */
   surroundEchoMs: number;
   surroundEchoDecay: number;

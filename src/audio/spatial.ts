@@ -39,12 +39,6 @@ export interface SpatialSnapshot {
   settings: SpatialSettings;
 }
 
-export type SpatialControlId =
-  | SpatialKey
-  | 'surroundEcho'
-  | 'resetEngine'
-  | 'resetAll';
-
 export const SPATIAL_JSON_KIND = 'audioupscaler.spatial.v1';
 
 /** Formats a coefficient without trailing zeroes so filter strings stay readable. */

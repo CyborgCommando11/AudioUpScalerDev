@@ -156,14 +156,14 @@ export const UPMIX_PRESETS: Record<UpmixPresetId, UpmixPresetSpec> = {
     id: 'matrix',
     label: 'Matrix decode',
     description:
-      'Derives a centre from the mid signal and surrounds from the stereo difference in a single pan matrix.',
-    usesAdvancedControls: false,
+      'Shared mix-desk levels, width, extract and polarity in a single pan matrix. Delay, crossovers and echo stay on Cinematic.',
+    usesAdvancedControls: true,
   },
   cinematic: {
     id: 'cinematic',
     label: 'Cinematic',
     description:
-      'Matrix decode plus an LFE crossover and decorrelating delays on the rear and side pairs.',
+      'The full mix desk: matrix decode plus independent delays, crossovers, front high-pass, LFE slope and surround echo.',
     usesAdvancedControls: true,
   },
 };
@@ -195,6 +195,7 @@ export const DEFAULT_OPTIONS: ProcessingOptions = {
   surroundLpfHz: 0,
   frontHpfHz: 0,
   surroundPhaseInvert: false,
+  surroundEchoMix: 0.88,
   surroundEchoMs: 0,
   surroundEchoDecay: 0.4,
   lfeSlope: 12,
