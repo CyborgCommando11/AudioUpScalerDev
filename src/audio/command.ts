@@ -1,5 +1,29 @@
-import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
-import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
+import { CodecId, LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
+import {
+  CODECS,
+  LAYOUTS,
+  layoutHasBackCenter,
+  layoutHasLfe,
+  layoutHasRears,
+  layoutHasSides,
+  resolveEncoder,
+} from './codecs';
+import { buildEqFilterChain } from './eq';
+import {
+  differenceGains,
+  engineBranchStyle,
+  engineGraphKind,
+  formatStereo,
+  frontGains,
+  frontPanFilter,
+  isIdentityFront,
+  ITU_DOWNMIX,
+  lfeLowpassChain,
+  midGains,
+  pickSpatial,
+  surroundEchoFilter,
+  type EngineBranchStyle,
+} from './spatial';
 
 export interface FilterGraph {
   /** `af` is a linear chain, `filter_complex` needs an explicit output label. */
@@ -10,92 +34,268 @@ export interface FilterGraph {
 
 const OUT_LABEL = '[aout]';
 
-/** Formats a coefficient without trailing zeroes so filter strings stay readable. */
-function coef(value: number): string {
-  return String(Math.round(value * 10000) / 10000);
-}
-
 function loudnormFilter(options: ProcessingOptions): string | null {
   if (!options.normalize) return null;
   return `loudnorm=I=${options.targetLufs}:TP=-1.5:LRA=11`;
 }
 
-function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
-  const center = coef(options.centerLevel / 2);
-  const surround = coef(options.surroundLevel);
-  const lfe = coef(options.lfeLevel / 2);
-  const silentLfe = options.preset === 'direct';
+function chain(parts: Array<string | null | undefined | false>): string {
+  return parts.filter((part): part is string => Boolean(part)).join(',');
+}
+
+function delayFilter(ms: number): string {
+  const delay = Math.max(0, Math.round(ms));
+  return `adelay=${delay}|${delay}:all=1`;
+}
+
+function volumeFilter(gain: number): string {
+  return `volume=${String(Math.round(gain * 10000) / 10000)}`;
+}
+
+function panFronts(
+  spatial: ReturnType<typeof pickSpatial>,
+  copyFronts: boolean
+): { fl: string; fr: string } {
+  if (copyFronts || isIdentityFront(spatial)) return { fl: 'c0', fr: 'c1' };
+  const { fl, fr } = frontGains(spatial);
+  return { fl: formatStereo(fl), fr: formatStereo(fr) };
+}
+
+function ituPanMatrix(layout: LayoutId, options: ProcessingOptions): string {
+  const spatial = pickSpatial(options);
+  const fronts = panFronts(spatial, false);
+  const rear = Math.round(ITU_DOWNMIX * spatial.rearLevel * 10000) / 10000;
+  const side = Math.round(ITU_DOWNMIX * spatial.sideLevel * 10000) / 10000;
 
   const channels: string[] = [
-    'FL=c0',
-    'FR=c1',
-    `FC=${center}*c0+${center}*c1`,
-    silentLfe ? 'LFE=0*c0' : `LFE=${lfe}*c0+${lfe}*c1`,
+    `FL=${fronts.fl}`,
+    `FR=${fronts.fr}`,
+    `FC=${formatStereo(midGains(spatial.centerLevel * ITU_DOWNMIX))}`,
   ];
 
-  const [backLeft, backRight] =
-    options.preset === 'direct'
-      ? ['BL=c0', 'BR=c1']
-      : [
-          `BL=${surround}*c0-${surround}*c1`,
-          `BR=${surround}*c1-${surround}*c0`,
-        ];
-
-  channels.push(backLeft, backRight);
-
-  if (layout === '7.1') {
-    channels.push(
-      options.preset === 'direct'
-        ? 'SL=c0'
-        : `SL=${surround}*c0-${surround}*c1`,
-      options.preset === 'direct'
-        ? 'SR=c1'
-        : `SR=${surround}*c1-${surround}*c0`
-    );
+  if (layoutHasLfe(layout)) {
+    channels.push(`LFE=${formatStereo(midGains(spatial.lfeLevel))}`);
+  }
+  if (layoutHasRears(layout)) {
+    channels.push(`BL=${rear}*c0`, `BR=${rear}*c1`);
+  }
+  if (layoutHasBackCenter(layout)) {
+    channels.push(`BC=${formatStereo(midGains(spatial.rearLevel * ITU_DOWNMIX))}`);
+  }
+  if (layoutHasSides(layout)) {
+    channels.push(`SL=${side}*c0`, `SR=${side}*c1`);
   }
 
   return `pan=${LAYOUTS[layout].ffmpegLayout}|${channels.join('|')}`;
 }
 
-function cinematicGraph(layout: LayoutId, options: ProcessingOptions): string {
-  const center = coef(options.centerLevel / 2);
-  const lfeGain = coef(options.lfeLevel / 2);
-  const surround = coef(options.surroundLevel);
-  const crossover = Math.round(options.lfeCrossoverHz);
-  const backDelay = Math.max(0, Math.round(options.surroundDelayMs));
-  const sideDelay = Math.max(0, Math.round(options.surroundDelayMs / 2));
-  const isFullSurround = layout === '7.1';
+function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
+  if (options.preset === 'itu') return ituPanMatrix(layout, options);
+
+  const spatial = pickSpatial(options);
+  const silentLfe = options.preset === 'direct';
+  const invert = spatial.surroundPhaseInvert && options.preset !== 'direct';
+  const rear = differenceGains(spatial.rearLevel, invert);
+  const side = differenceGains(spatial.sideLevel, invert);
+  const fronts = panFronts(spatial, options.preset === 'direct');
+
+  const channels: string[] = [
+    `FL=${fronts.fl}`,
+    `FR=${fronts.fr}`,
+    `FC=${formatStereo(midGains(spatial.centerLevel))}`,
+  ];
+
+  if (layoutHasLfe(layout)) {
+    channels.push(silentLfe ? 'LFE=0*c0' : `LFE=${formatStereo(midGains(spatial.lfeLevel))}`);
+  }
+
+  if (layoutHasRears(layout)) {
+    if (options.preset === 'direct') {
+      channels.push('BL=c0', 'BR=c1');
+    } else {
+      channels.push(`BL=${formatStereo(rear.left)}`, `BR=${formatStereo(rear.right)}`);
+    }
+  }
+
+  if (layoutHasBackCenter(layout)) {
+    channels.push(
+      options.preset === 'direct'
+        ? 'BC=0.5*c0+0.5*c1'
+        : `BC=${formatStereo(midGains(spatial.rearLevel))}`
+    );
+  }
+
+  if (layoutHasSides(layout)) {
+    if (options.preset === 'direct') {
+      channels.push('SL=c0', 'SR=c1');
+    } else {
+      channels.push(`SL=${formatStereo(side.left)}`, `SR=${formatStereo(side.right)}`);
+    }
+  }
+
+  return `pan=${LAYOUTS[layout].ffmpegLayout}|${channels.join('|')}`;
+}
+
+function surroundDecorrelation(invert: boolean): string {
+  const pair = differenceGains(1, invert);
+  return `pan=stereo|c0=${formatStereo(pair.left)}|c1=${formatStereo(pair.right)}`;
+}
+
+function surroundTone(
+  spatial: ReturnType<typeof pickSpatial>,
+  style: EngineBranchStyle
+): string {
+  if (style.skipTone) return '';
+  const hpf = Math.round(spatial.surroundHpfHz);
+  const lpf = Math.round(spatial.surroundLpfHz);
+  const userEcho = surroundEchoFilter(spatial);
+  return chain([
+    hpf > 0 ? `highpass=f=${hpf}` : null,
+    lpf > 0 ? `lowpass=f=${lpf}` : null,
+    style.surroundPhaser
+      ? 'aphaser=in_gain=0.4:out_gain=0.74:delay=3:decay=0.4:speed=0.5:type=t'
+      : null,
+    userEcho ?? style.hallEcho,
+  ]);
+}
+
+function centerCompressor(): string {
+  return 'acompressor=threshold=0.125:ratio=2:attack=20:release=250:makeup=1.5';
+}
+
+function joinSurround(layout: LayoutId): string {
+  if (layout === '7.1') {
+    return (
+      `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
+      `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
+    );
+  }
+  if (layout === '5.1') {
+    return (
+      `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
+      `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
+    );
+  }
+  if (layout === '5.0') {
+    return (
+      `[front][center][back]join=inputs=3:channel_layout=5.0:` +
+      `map=0.0-FL|0.1-FR|1.0-FC|2.0-BL|2.1-BR${OUT_LABEL}`
+    );
+  }
+  return (
+    `[front][center][back]join=inputs=3:channel_layout=4.0:` +
+    `map=0.0-FL|0.1-FR|1.0-FC|2.0-BC${OUT_LABEL}`
+  );
+}
+
+function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
+  const spatial = pickSpatial(options);
+  const style = engineBranchStyle(options.preset) ?? engineBranchStyle('cinematic')!;
+  const withLfe = layoutHasLfe(layout);
+  const withSides = layoutHasSides(layout);
+  const monoBack = layoutHasBackCenter(layout);
+  const frontHpf = style.copyFrontsToSurrounds ? 0 : Math.round(spatial.frontHpfHz);
+  const centerLevel = spatial.centerLevel * style.centerMul;
+  const lfeLevel = spatial.lfeLevel * style.lfeMul;
+  const rearLevel = spatial.rearLevel * style.surroundMul;
+  const sideLevel = spatial.sideLevel * style.surroundMul;
+  const lfeHz =
+    style.lfeCapHz == null
+      ? spatial.lfeCrossoverHz
+      : Math.min(spatial.lfeCrossoverHz, style.lfeCapHz);
+  const lfeSlope = style.lfeSlope ?? spatial.lfeSlope;
+  const frontSpatial = {
+    ...spatial,
+    frontWidth: Math.min(1, spatial.frontWidth + style.frontWidthBoost),
+    centerExtract: spatial.centerExtract * style.centerExtractMul,
+  };
 
   const head = ['aformat=channel_layouts=stereo'];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) head.push(loudnorm);
+  head.push(...buildEqFilterChain(options));
 
-  const steps = [
-    `[0:a]${head.join(',')}[src]`,
-    `[src]asplit=4[fr][ce][lf][su]`,
-    `[fr]pan=stereo|c0=c0|c1=c1[front]`,
-    `[ce]pan=mono|c0=${center}*c0+${center}*c1[center]`,
-    `[lf]pan=mono|c0=${lfeGain}*c0+${lfeGain}*c1,lowpass=f=${crossover}[lfe]`,
-    `[su]pan=stereo|c0=${surround}*c0-${surround}*c1|c1=${surround}*c1-${surround}*c0,highpass=f=${crossover}[surround]`,
-  ];
+  const front = chain([
+    style.copyFrontsToSurrounds ? 'pan=stereo|c0=c0|c1=c1' : frontPanFilter(frontSpatial),
+    frontHpf > 0 ? `highpass=f=${frontHpf}` : null,
+    style.haasMs > 0 ? `adelay=0|${Math.round(style.haasMs)}` : null,
+  ]);
 
-  if (isFullSurround) {
-    steps.push(
-      `[surround]asplit=2[surb][surs]`,
-      `[surb]adelay=${backDelay}|${backDelay}:all=1[back]`,
-      `[surs]adelay=${sideDelay}|${sideDelay}:all=1[side]`,
-      `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
-        `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
-    );
-  } else {
-    steps.push(
-      `[surround]adelay=${backDelay}|${backDelay}:all=1[back]`,
-      `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
-        `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
-    );
+  const surround = style.copyFrontsToSurrounds
+    ? ''
+    : chain([
+        surroundDecorrelation(spatial.surroundPhaseInvert),
+        surroundTone(spatial, style),
+      ]);
+
+  const center = chain([
+    `pan=mono|c0=${formatStereo(midGains(centerLevel))}`,
+    style.compressCenter ? centerCompressor() : null,
+  ]);
+
+  const lfe = `pan=mono|c0=${formatStereo(midGains(lfeLevel))},${lfeLowpassChain(lfeHz, lfeSlope)}`;
+  const rearDelay = style.skipDelay ? 0 : spatial.rearDelayMs;
+  const sideDelay = style.skipDelay ? 0 : spatial.sideDelayMs;
+
+  if (style.copyFrontsToSurrounds) {
+    const srcSplits = withLfe ? 3 : 2;
+    const srcLabels = withLfe ? '[fr][ce][lf]' : '[fr][ce]';
+    const frontSplits = withSides ? 3 : 2;
+    const backLabel = monoBack ? '[backsrc]' : '[back]';
+    const steps = [
+      `[0:a]${head.join(',')}[src]`,
+      `[src]asplit=${srcSplits}${srcLabels}`,
+      `[fr]${front}[frontsrc]`,
+      `[frontsrc]asplit=${frontSplits}[front]${backLabel}${withSides ? '[side]' : ''}`,
+      `[ce]${center}[center]`,
+    ];
+    if (withLfe) steps.push(`[lf]${lfe}[lfe]`);
+    if (monoBack) {
+      steps.push(`[backsrc]pan=mono|c0=0.5*c0+0.5*c1[back]`);
+    }
+    steps.push(joinSurround(layout));
+    return steps.join(';');
   }
 
+  const srcSplits = withLfe ? 4 : 3;
+  const srcLabels = withLfe ? '[fr][ce][lf][su]' : '[fr][ce][su]';
+  const steps = [
+    `[0:a]${head.join(',')}[src]`,
+    `[src]asplit=${srcSplits}${srcLabels}`,
+    `[fr]${front}[front]`,
+    `[ce]${center}[center]`,
+  ];
+  if (withLfe) steps.push(`[lf]${lfe}[lfe]`);
+  steps.push(`[su]${surround}[surround]`);
+
+  if (withSides) {
+    steps.push(
+      `[surround]asplit=2[surb][surs]`,
+      `[surb]${chain([volumeFilter(rearLevel), delayFilter(rearDelay)])}[back]`,
+      `[surs]${chain([volumeFilter(sideLevel), delayFilter(sideDelay)])}[side]`
+    );
+  } else if (monoBack) {
+    steps.push(
+      `[surround]${chain([
+        'pan=mono|c0=0.5*c0+0.5*c1',
+        volumeFilter(rearLevel),
+        delayFilter(rearDelay),
+      ])}[back]`
+    );
+  } else {
+    steps.push(`[surround]${chain([volumeFilter(rearLevel), delayFilter(rearDelay)])}[back]`);
+  }
+
+  steps.push(joinSurround(layout));
   return steps.join(';');
+}
+
+function passthroughGraph(options: ProcessingOptions): string {
+  const parts = [`aformat=channel_layouts=${LAYOUTS[options.layout].ffmpegLayout}`];
+  const loudnorm = loudnormFilter(options);
+  if (loudnorm) parts.push(loudnorm);
+  parts.push(...buildEqFilterChain(options));
+  return parts.join(',');
 }
 
 export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
@@ -104,19 +304,27 @@ export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
   if (options.layout === 'stereo') {
     const chain = ['aformat=channel_layouts=stereo'];
     if (loudnorm) chain.push(loudnorm);
+    chain.push(...buildEqFilterChain(options));
     return { kind: 'af', value: chain.join(',') };
   }
 
-  if (options.preset === 'cinematic') {
+  const kind = engineGraphKind(options.preset);
+
+  if (kind === 'branched') {
     return {
       kind: 'filter_complex',
-      value: cinematicGraph(options.layout, options),
+      value: branchedGraph(options.layout, options),
       outLabel: OUT_LABEL,
     };
   }
 
+  if (kind === 'passthrough') {
+    return { kind: 'af', value: passthroughGraph(options) };
+  }
+
   const chain = ['aformat=channel_layouts=stereo'];
   if (loudnorm) chain.push(loudnorm);
+  chain.push(...buildEqFilterChain(options));
   chain.push(panMatrix(options.layout, options));
 
   return { kind: 'af', value: chain.join(',') };
@@ -148,10 +356,29 @@ function encoderArgs(options: ProcessingOptions): string[] {
   }
 }
 
+export interface EncodeMaps {
+  /**
+   * Map an attached picture from the source. Only set this when FFmpeg has
+   * already reported a video stream — a missing stream fails the encode.
+   */
+  copyCover?: boolean;
+}
+
+/** FLAC, ALAC/M4A, AAC and MP3 can carry tags; WAV has no standard cover slot. */
+export function codecSupportsTags(codec: CodecId): boolean {
+  return codec === 'flac' || codec === 'alac' || codec === 'aac' || codec === 'mp3';
+}
+
+/** Cover art is copied with `-c:v copy` into FLAC and M4A. MP3 pics are deferred. */
+export function codecSupportsCover(codec: CodecId): boolean {
+  return codec === 'flac' || codec === 'alac' || codec === 'aac';
+}
+
 export function buildFFmpegArgs(
   inputName: string,
   outputName: string,
-  options: ProcessingOptions
+  options: ProcessingOptions,
+  maps: EncodeMaps = {}
 ): string[] {
   const graph = buildFilterGraph(options);
   const args = ['-hide_banner', '-y', '-i', inputName];
@@ -160,6 +387,16 @@ export function buildFFmpegArgs(
     args.push('-filter_complex', graph.value, '-map', graph.outLabel as string);
   } else {
     args.push('-af', graph.value, '-map', '0:a:0');
+  }
+
+  const copyCover = Boolean(maps.copyCover) && codecSupportsCover(options.codec);
+  if (copyCover) {
+    args.push('-map', '0:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic');
+  }
+
+  if (codecSupportsTags(options.codec)) {
+    args.push('-map_metadata', '0');
+    if (options.codec === 'mp3') args.push('-id3v2_version', '3');
   }
 
   args.push(...encoderArgs(options));
@@ -178,18 +415,33 @@ export function buildFFmpegArgs(
  * build of FFmpeg lacks the `join`/`asplit` filters.
  */
 export function simplifyOptions(options: ProcessingOptions): ProcessingOptions {
-  return options.preset === 'cinematic' ? { ...options, preset: 'matrix' } : options;
+  return engineGraphKind(options.preset) === 'branched'
+    ? { ...options, preset: 'matrix' }
+    : options;
 }
 
-const TIME_PATTERN = /time=\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const CLOCK_PATTERN = /(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const TIME_PATTERN = new RegExp(`time=\\s*${CLOCK_PATTERN.source}`);
+const DURATION_PATTERN = new RegExp(`Duration:\\s*${CLOCK_PATTERN.source}`);
+
+function parseClock(hours: string, minutes: string, seconds: string): number | null {
+  const value = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return Number.isFinite(value) ? value : null;
+}
 
 /** Reads the `time=HH:MM:SS.ms` marker FFmpeg prints on its progress lines. */
 export function parseTimeFromLog(line: string): number | null {
   const match = TIME_PATTERN.exec(line);
   if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
+}
 
-  const [, hours, minutes, seconds] = match;
-  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+/** Reads `Duration: HH:MM:SS.ms` from FFmpeg's input probe / banner. */
+export function parseDurationFromLog(line: string): number | null {
+  if (/Duration:\s*N\/A/i.test(line)) return null;
+  const match = DURATION_PATTERN.exec(line);
+  if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
 }
 
 const STREAM_PATTERN =
@@ -207,6 +459,25 @@ export function parseSourceStream(line: string): SourceStreamInfo | null {
     layout: layout.trim(),
     bitrateKbps: bitrate ? Number(bitrate) : null,
   };
+}
+
+/** True when FFmpeg listed a video / attached-picture stream on the input. */
+export function parseAttachedPic(line: string): boolean {
+  return /Stream #\d+:\d+[^:]*: Video:/i.test(line);
+}
+
+/** Combines audio stream facts with a cover-art flag from a block of logs. */
+export function sourceStreamFromLogs(lines: readonly string[]): SourceStreamInfo | null {
+  let stream: SourceStreamInfo | null = null;
+  let hasCover = false;
+
+  for (const line of lines) {
+    stream ??= parseSourceStream(line);
+    if (parseAttachedPic(line)) hasCover = true;
+  }
+
+  if (!stream) return null;
+  return hasCover ? { ...stream, hasCover: true } : stream;
 }
 
 const ENCODER_PATTERN = /^\s*[A-Z.]{6}\s+(\S+)\s+/;
@@ -227,4 +498,27 @@ export function parseEncoderList(output: string): string[] {
   }
 
   return [...encoders];
+}
+
+const FILTER_PATTERN = /^\s*[A-Z.|]{2,6}\s+([a-z][a-z0-9_]+)\s+/;
+
+/** Extracts filter names from the table printed by `ffmpeg -filters`. */
+export function parseFilterList(output: string): string[] {
+  const filters = new Set<string>();
+  let inTable = false;
+
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.replace(/\r/g, '');
+    if (!inTable) {
+      if (line.includes('Filters:') || line.startsWith(' ...')) {
+        inTable = line.startsWith(' ...') || line.includes('Filters:');
+      }
+      if (FILTER_PATTERN.test(line)) inTable = true;
+      if (!inTable) continue;
+    }
+    const match = FILTER_PATTERN.exec(line);
+    if (match) filters.add(match[1]);
+  }
+
+  return [...filters];
 }

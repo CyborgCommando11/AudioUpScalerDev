@@ -1,5 +1,6 @@
+import { SupabaseClient } from '@supabase/supabase-js';
 import { HistoryDraft, HistoryEntry } from '../types/audio';
-import { supabase } from './supabase';
+import { getSupabase } from './supabase';
 
 export type HistoryMode = 'cloud' | 'local';
 
@@ -75,7 +76,7 @@ export class LocalHistoryStore implements HistoryStore {
 export class SupabaseHistoryStore implements HistoryStore {
   readonly mode = 'cloud' as const;
 
-  constructor(private readonly client: NonNullable<typeof supabase>) {}
+  constructor(private readonly client: SupabaseClient) {}
 
   async list(limit = 10): Promise<HistoryEntry[]> {
     const { data, error } = await this.client
@@ -162,9 +163,12 @@ export class ResilientHistoryStore implements HistoryStore {
   }
 }
 
-export function createHistoryStore(onDegraded?: (reason: string) => void): HistoryStore {
+export function createHistoryStore(
+  onDegraded?: (reason: string) => void,
+  client: SupabaseClient | null = getSupabase()
+): HistoryStore {
   return new ResilientHistoryStore(
-    supabase ? new SupabaseHistoryStore(supabase) : null,
+    client ? new SupabaseHistoryStore(client) : null,
     new LocalHistoryStore(),
     onDegraded
   );

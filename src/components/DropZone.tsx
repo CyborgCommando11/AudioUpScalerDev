@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { FileAudio, UploadCloud } from 'lucide-react';
 import { isAudioFile } from '../audio/files';
 
@@ -25,21 +25,35 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
     [onFiles]
   );
 
+  useEffect(() => {
+    const preventNavigation = (event: DragEvent) => {
+      event.preventDefault();
+    };
+
+    window.addEventListener('dragover', preventNavigation);
+    window.addEventListener('drop', preventNavigation);
+    return () => {
+      window.removeEventListener('dragover', preventNavigation);
+      window.removeEventListener('drop', preventNavigation);
+    };
+  }, []);
+
+  const openPicker = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!disabled) inputRef.current?.click();
+    },
+    [disabled]
+  );
+
   return (
     <div>
-      <div
-        role="button"
-        tabIndex={disabled ? -1 : 0}
-        aria-disabled={disabled}
-        aria-label="Add audio files"
-        onClick={() => !disabled && inputRef.current?.click()}
-        onKeyDown={(event) => {
-          if (disabled) return;
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            inputRef.current?.click();
-          }
-        }}
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label="Add audio files. Press Enter or Space to browse, or drop files here."
+        onClick={openPicker}
         onDragOver={(event) => {
           event.preventDefault();
           if (!disabled) setIsDragging(true);
@@ -47,6 +61,7 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
         onDragLeave={() => setIsDragging(false)}
         onDrop={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           setIsDragging(false);
           if (!disabled) accept(event.dataTransfer.files);
         }}
@@ -76,24 +91,28 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
             {isDragging ? 'Drop to add to the queue' : 'Drop audio files here'}
           </p>
           <p className="mt-1 text-sm text-slate-400">
-            or <span className="font-medium text-cyan-300">browse your library</span> — MP3, WAV,
-            FLAC, M4A, OGG, Opus and more
+            or <span className="font-medium text-cyan-300">browse your library</span> — keyboard
+            Enter / Space opens the picker. MP3, WAV, FLAC, M4A, OGG, Opus and more
           </p>
         </div>
+      </button>
 
-        <input
-          ref={inputRef}
-          type="file"
-          className="hidden"
-          accept="audio/*,.flac,.m4a,.opus,.wma,.aiff"
-          multiple
-          disabled={disabled}
-          onChange={(event) => {
-            accept(event.target.files);
-            event.target.value = '';
-          }}
-        />
-      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        className="hidden"
+        accept="audio/*,.flac,.m4a,.opus,.wma,.aiff"
+        multiple
+        disabled={disabled}
+        tabIndex={-1}
+        aria-hidden
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => {
+          event.stopPropagation();
+          accept(event.target.files);
+          event.target.value = '';
+        }}
+      />
 
       {rejected > 0 && (
         <p className="mt-2 text-xs text-amber-300/90">

@@ -7,9 +7,14 @@ import {
   effectiveBitrateKbps,
   estimateOutputBytes,
   formatSampleRate,
+  isUpmixPresetId,
+  isCodecId,
+  isLayoutId,
   losslessBitrateKbps,
   renderedSeconds,
   resolveEncoder,
+  UPMIX_PRESET_ORDER,
+  UPMIX_PRESETS,
   validateOptions,
 } from './codecs';
 import { ProcessingOptions } from '../types/audio';
@@ -90,6 +95,19 @@ describe('validateOptions', () => {
     const issues = validateOptions(base({ layout: 'stereo', preset: 'cinematic' }));
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ level: 'warning', field: 'preset' });
+  });
+
+  it('accepts 4.0 and 5.0 on FLAC and ALAC', () => {
+    expect(validateOptions(base({ layout: '4.0' }))).toEqual([]);
+    expect(validateOptions(base({ codec: 'alac', layout: '5.0', sampleRate: 48000 }))).toEqual([]);
+    expect(CODECS.alac.layouts).toEqual(['stereo', '4.0', '5.0', '5.1']);
+  });
+
+  it('disables EQ when the probed core lacks equalizer', () => {
+    const issues = validateOptions(base({ eqEnabled: true, eqLowDb: 3 }), null, ['volume']);
+    const eq = issues.find((issue) => issue.field === 'eqEnabled');
+    expect(eq?.level).toBe('error');
+    expect(eq?.fix).toEqual({ eqEnabled: false });
   });
 });
 
@@ -191,5 +209,41 @@ describe('formatSampleRate', () => {
   it('keeps one decimal only when needed', () => {
     expect(formatSampleRate(48000)).toBe('48 kHz');
     expect(formatSampleRate(44100)).toBe('44.1 kHz');
+  });
+});
+
+describe('upmix preset catalog', () => {
+  it('lists every engine id in order without trademarked names', () => {
+    expect(UPMIX_PRESET_ORDER).toEqual([
+      'direct',
+      'matrix',
+      'cinematic',
+      'dialogue',
+      'music',
+      'ambient',
+      'bassDirect',
+      'itu',
+      'passthrough',
+      'custom',
+    ]);
+    expect(Object.keys(UPMIX_PRESETS)).toEqual(UPMIX_PRESET_ORDER);
+
+    const branded = /dolby|dts|neural|pro logic/i;
+    for (const id of UPMIX_PRESET_ORDER) {
+      const preset = UPMIX_PRESETS[id];
+      expect(isUpmixPresetId(id)).toBe(true);
+      expect(preset.description).toMatch(/this engine uses/i);
+      expect(preset.label).not.toMatch(branded);
+      expect(preset.description).not.toMatch(branded);
+    }
+  });
+
+  it('rejects unknown preset ids', () => {
+    expect(isUpmixPresetId('neural')).toBe(false);
+    expect(isUpmixPresetId('direct')).toBe(true);
+    expect(isUpmixPresetId('toString')).toBe(false);
+    expect(isUpmixPresetId('constructor')).toBe(false);
+    expect(isCodecId('toString')).toBe(false);
+    expect(isLayoutId('constructor')).toBe(false);
   });
 });

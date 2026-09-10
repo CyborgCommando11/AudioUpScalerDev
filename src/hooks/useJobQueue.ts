@@ -1,13 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Job, JobResult, ProcessingOptions, SourceStreamInfo } from '../types/audio';
-import { analyseAudio } from '../audio/analyze';
+import { analyseAudio, inspectSource, placeholderAnalysis } from '../audio/analyze';
 import { renderedSeconds } from '../audio/codecs';
+import {
+  codecSupportsCover,
+  parseAttachedPic,
+  parseDurationFromLog,
+  parseSourceStream,
+} from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
-import { parseSourceStream } from '../audio/command';
+import { effectiveJobOptions } from '../lib/settings';
+import { encodeOptionsForJob } from '../lib/payments/gates';
+import {
+  hashFileIdentityOffThread,
+  newQueueUseId,
+  productSettingsOf,
+  settingsCanonical,
+} from '../lib/payments/identity';
+import {
+  canPersistSource,
+  QUEUE_EVICTED_NOTICE,
+  QUEUE_PERSIST_FAILED_NOTICE,
+  QUEUE_SKIP_PERSIST_NOTICE,
+  QueueStore,
+  queueStore as defaultQueueStore,
+} from '../lib/queueStore';
 
 export interface UseJobQueueOptions {
   options: ProcessingOptions;
   onCompleted?: (job: Job, result: JobResult) => void;
+  store?: QueueStore;
+  isEntitled?: (job: Job) => boolean;
 }
 
 function createJob(file: File, options: ProcessingOptions): Job {
@@ -20,10 +43,21 @@ function createJob(file: File, options: ProcessingOptions): Job {
     progress: 0,
     message: 'Waiting in queue',
     options,
+    queueUseId: newQueueUseId(),
   };
 }
 
-export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
+function joinNotices(...parts: Array<string | undefined>): string | undefined {
+  const present = parts.filter((part): part is string => Boolean(part));
+  return present.length > 0 ? present.join(' ') : undefined;
+}
+
+export function useJobQueue({
+  options,
+  onCompleted,
+  store = defaultQueueStore,
+  isEntitled,
+}: UseJobQueueOptions) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -31,34 +65,174 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
   const optionsRef = useRef(options);
   const cancelledRef = useRef(false);
   const completedRef = useRef(onCompleted);
+  const storeRef = useRef(store);
+  const entitledRef = useRef(isEntitled);
+  const jobEpochRef = useRef(new Map<string, number>());
+  const overrideEpochRef = useRef(new Map<string, number>());
+  const inspectTailRef = useRef(Promise.resolve());
 
   jobsRef.current = jobs;
   optionsRef.current = options;
   completedRef.current = onCompleted;
+  storeRef.current = store;
+  entitledRef.current = isEntitled;
 
   const patchJob = useCallback((id: string, patch: Partial<Job>) => {
     setJobs((current) => current.map((job) => (job.id === id ? { ...job, ...patch } : job)));
   }, []);
 
-  const addFiles = useCallback(
-    (files: File[]) => {
-      const created = files.map((file) => createJob(file, optionsRef.current));
-      setJobs((current) => [...current, ...created]);
+  const persistMeta = useCallback(async (id: string, patch: Partial<Job>) => {
+    await storeRef.current.updateMeta(id, {
+      status: patch.status,
+      message: patch.message,
+      notice: patch.notice,
+      error: patch.error,
+      analysis: patch.analysis,
+      source: patch.source,
+      options: patch.options,
+      optionsOverride: patch.optionsOverride,
+      queueUseId: patch.queueUseId,
+      fileIdentity: patch.fileIdentity,
+    });
+  }, []);
 
-      created.forEach(async (job) => {
-        const analysis = await analyseAudio(job.file);
-        if (analysis) patchJob(job.id, { analysis });
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const restored = await storeRef.current.restore();
+      if (cancelled || restored.length === 0) return;
+
+      setJobs((current) => {
+        if (current.length === 0) return restored;
+        const have = new Set(current.map((job) => job.id));
+        return [...restored.filter((job) => !have.has(job.id)), ...current];
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
+  const jobAlive = useCallback((id: string, epoch: number) => {
+    return (jobEpochRef.current.get(id) ?? 0) === epoch && jobsRef.current.some((job) => job.id === id);
+  }, []);
+
+  const markEvicted = useCallback(
+    (ids: string[]) => {
+      ids.forEach((id) => {
+        if (jobsRef.current.some((job) => job.id === id)) {
+          patchJob(id, { notice: joinNotices(QUEUE_EVICTED_NOTICE) });
+        }
       });
     },
     [patchJob]
   );
 
+  const inspectJob = useCallback(
+    async (job: Job) => {
+      const epoch = jobEpochRef.current.get(job.id) ?? 0;
+      const persistable = canPersistSource(job.size);
+
+      if (persistable) {
+        if (!jobAlive(job.id, epoch)) return;
+        const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+        const result = await storeRef.current.put({
+          id: job.id,
+          file: job.file,
+          status: latest.status,
+          message: latest.message,
+          notice: latest.notice,
+          error: latest.error,
+          options: latest.options,
+          optionsOverride: latest.optionsOverride,
+          queueUseId: latest.queueUseId,
+          fileIdentity: latest.fileIdentity,
+        });
+        if (!jobAlive(job.id, epoch)) {
+          await storeRef.current.remove(job.id);
+          return;
+        }
+        markEvicted(result.evicted);
+        if (!result.stored) {
+          patchJob(job.id, {
+            notice: joinNotices(latest.notice, QUEUE_PERSIST_FAILED_NOTICE),
+          });
+        } else {
+          const current = jobsRef.current.find((entry) => entry.id === job.id);
+          if (current && jobAlive(job.id, epoch)) {
+            await persistMeta(job.id, {
+              optionsOverride: current.optionsOverride,
+              options: current.options,
+              notice: current.notice,
+              error: current.error,
+              status: current.status,
+              message: current.message,
+            });
+          }
+        }
+      }
+
+      const inspected = await inspectSource(job.file, (file) => audioEngine.probe(file));
+      if (!jobAlive(job.id, epoch)) return;
+
+      const persistNotice = persistable
+        ? jobsRef.current.find((entry) => entry.id === job.id)?.notice
+        : QUEUE_SKIP_PERSIST_NOTICE;
+      const notice = joinNotices(inspected.notice, persistNotice);
+
+      const live = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+      const canonical = settingsCanonical(
+        productSettingsOf(effectiveJobOptions(optionsRef.current, live.optionsOverride))
+      );
+      let fileIdentity = live.fileIdentity;
+      try {
+        const bytes = await job.file.arrayBuffer();
+        if (!jobAlive(job.id, epoch)) return;
+        fileIdentity = await hashFileIdentityOffThread(bytes, canonical);
+      } catch {
+        fileIdentity = live.fileIdentity;
+      }
+
+      if (!jobAlive(job.id, epoch)) return;
+
+      const patch = { ...inspected, notice, fileIdentity };
+      patchJob(job.id, patch);
+      if (persistable && jobAlive(job.id, epoch)) {
+        const current = jobsRef.current.find((entry) => entry.id === job.id);
+        await persistMeta(job.id, {
+          ...patch,
+          optionsOverride: current?.optionsOverride,
+          options: current?.options,
+        });
+        if (!jobAlive(job.id, epoch)) await storeRef.current.remove(job.id);
+      }
+    },
+    [jobAlive, markEvicted, patchJob, persistMeta]
+  );
+
+  const addFiles = useCallback(
+    (files: File[]) => {
+      const created = files.map((file) => createJob(file, optionsRef.current));
+      setJobs((current) => [...current, ...created]);
+      created.forEach((job) => {
+        inspectTailRef.current = inspectTailRef.current
+          .then(() => inspectJob(job))
+          .catch(() => undefined);
+      });
+    },
+    [inspectJob]
+  );
+
   const removeJob = useCallback((id: string) => {
+    jobEpochRef.current.set(id, (jobEpochRef.current.get(id) ?? 0) + 1);
     setJobs((current) => {
       const target = current.find((job) => job.id === id);
       if (target?.result) URL.revokeObjectURL(target.result.url);
       return current.filter((job) => job.id !== id);
     });
+    void storeRef.current.remove(id);
   }, []);
 
   const clearFinished = useCallback(() => {
@@ -66,14 +240,63 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
       const finished = current.filter(
         (job) => job.status === 'complete' || job.status === 'error' || job.status === 'cancelled'
       );
-      finished.forEach((job) => job.result && URL.revokeObjectURL(job.result.url));
+      finished.forEach((job) => {
+        if (job.result) URL.revokeObjectURL(job.result.url);
+        jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
+        void storeRef.current.remove(job.id);
+      });
       return current.filter((job) => !finished.includes(job));
     });
   }, []);
 
+  const setJobOverride = useCallback(
+    (id: string, override: Partial<ProcessingOptions> | undefined) => {
+      const current = jobsRef.current.find((entry) => entry.id === id);
+      const optionsOverride =
+        override === undefined
+          ? null
+          : Object.keys(override).length === 0
+            ? null
+            : { ...(current?.optionsOverride ?? {}), ...override };
+      const previousCanonical = current
+        ? settingsCanonical(
+            productSettingsOf(effectiveJobOptions(optionsRef.current, current.optionsOverride))
+          )
+        : '';
+      const nextCanonical = settingsCanonical(
+        productSettingsOf(effectiveJobOptions(optionsRef.current, optionsOverride))
+      );
+      patchJob(id, { optionsOverride });
+      void persistMeta(id, { optionsOverride });
+
+      if (!current || previousCanonical === nextCanonical) return;
+
+      const epoch = (overrideEpochRef.current.get(id) ?? 0) + 1;
+      overrideEpochRef.current.set(id, epoch);
+
+      void (async () => {
+        try {
+          const bytes = await current.file.arrayBuffer();
+          const fileIdentity = await hashFileIdentityOffThread(bytes, nextCanonical);
+          if (overrideEpochRef.current.get(id) !== epoch) return;
+          patchJob(id, { fileIdentity });
+          await persistMeta(id, { fileIdentity });
+        } catch {
+          // Identity stays at the last known hash; downloads remain locked.
+        }
+      })();
+    },
+    [patchJob, persistMeta]
+  );
+
   const runJob = useCallback(
     async (job: Job) => {
-      const jobOptions = optionsRef.current;
+      const latestBefore = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+      const entitled = entitledRef.current?.(latestBefore) ?? false;
+      const jobOptions = encodeOptionsForJob(
+        effectiveJobOptions(optionsRef.current, latestBefore.optionsOverride),
+        entitled
+      );
 
       patchJob(job.id, {
         status: 'analyzing',
@@ -82,18 +305,36 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
         options: jobOptions,
         error: undefined,
       });
+      await persistMeta(job.id, {
+        status: 'analyzing',
+        message: 'Inspecting source audio',
+        options: jobOptions,
+      });
 
-      const analysis = job.analysis ?? (await analyseAudio(job.file));
-      if (analysis) patchJob(job.id, { analysis });
+      const analysis = job.analysis;
+      let inspectedAnalysis = analysis;
+      if (!analysis) {
+        const inspected = await inspectSource(job.file, (file) => audioEngine.probe(file));
+        inspectedAnalysis = inspected.analysis ?? analysis;
+        if (inspected.analysis || inspected.source || inspected.notice) {
+          patchJob(job.id, inspected);
+        }
+      }
+
+      const latest = jobsRef.current.find((entry) => entry.id === job.id);
+      let knownAnalysis = latest?.analysis ?? inspectedAnalysis ?? analysis;
 
       patchJob(job.id, { status: 'loading', message: 'Starting the FFmpeg engine' });
 
-      let sourceInfo: SourceStreamInfo | undefined;
+      let sourceInfo: SourceStreamInfo | undefined = latest?.source;
+      let durationSeconds = knownAnalysis?.durationSeconds ?? 0;
 
       const result = await audioEngine.run(job.file, jobOptions, {
-        durationSeconds: analysis
-          ? renderedSeconds(jobOptions, analysis.durationSeconds)
-          : undefined,
+        durationSeconds:
+          durationSeconds > 0 ? renderedSeconds(jobOptions, durationSeconds) : undefined,
+        copyCover:
+          (sourceInfo?.hasCover ?? job.source?.hasCover) !== false &&
+          codecSupportsCover(jobOptions.codec),
         onProgress: (progress) =>
           patchJob(job.id, {
             status: 'processing',
@@ -101,17 +342,37 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
             message: 'Rendering channels',
           }),
         onLog: (line) => {
-          if (sourceInfo) return;
-          const parsed = parseSourceStream(line);
-          if (parsed) {
-            sourceInfo = parsed;
-            patchJob(job.id, { source: parsed });
+          if (!sourceInfo) {
+            const parsed = parseSourceStream(line);
+            if (parsed) {
+              sourceInfo = parsed;
+              patchJob(job.id, { source: parsed });
+            }
+          }
+          if (sourceInfo && parseAttachedPic(line) && !sourceInfo.hasCover) {
+            sourceInfo = { ...sourceInfo, hasCover: true };
+            patchJob(job.id, { source: sourceInfo });
+          }
+          if (durationSeconds <= 0) {
+            const parsedDuration = parseDurationFromLog(line);
+            if (parsedDuration != null && parsedDuration > 0) {
+              durationSeconds = parsedDuration;
+              const current = jobsRef.current.find((entry) => entry.id === job.id);
+              knownAnalysis = current?.analysis
+                ? { ...current.analysis, durationSeconds: parsedDuration }
+                : { ...placeholderAnalysis(parsedDuration), durationSeconds: parsedDuration };
+              patchJob(job.id, {
+                analysis: knownAnalysis,
+              });
+            }
           }
         },
       });
 
       const blob = new Blob([result.data], { type: result.mimeType });
-      const outputAnalysis = await analyseAudio(blob);
+      const outputAnalysis = await analyseAudio(blob, 240, {
+        maxBytes: blob.size,
+      });
 
       const jobResult: JobResult = {
         blob,
@@ -122,21 +383,26 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
         elapsedMs: result.elapsedMs,
       };
 
+      const analysisForHistory = knownAnalysis ?? undefined;
+
       patchJob(job.id, {
         status: 'complete',
         progress: 100,
         message: result.fellBackToMatrix
-          ? 'Complete (cinematic graph unsupported, matrix used)'
+          ? 'Complete (advanced graph unsupported, matrix used)'
           : 'Complete',
         result: jobResult,
       });
 
+      jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
+      await storeRef.current.remove(job.id);
+
       completedRef.current?.(
-        { ...job, options: jobOptions, analysis: analysis ?? undefined },
+        { ...job, options: jobOptions, analysis: analysisForHistory },
         jobResult
       );
     },
-    [patchJob]
+    [patchJob, persistMeta]
   );
 
   const processQueue = useCallback(async () => {
@@ -161,44 +427,51 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
               progress: 0,
               message: 'Cancelled',
             });
+            await persistMeta(next.id, { status: 'cancelled', message: 'Cancelled' });
             break;
           }
+          const message = error instanceof Error ? error.message : 'Unknown processing error';
           patchJob(next.id, {
             status: 'error',
             progress: 0,
             message: 'Failed',
-            error: error instanceof Error ? error.message : 'Unknown processing error',
+            error: message,
           });
+          await persistMeta(next.id, { status: 'error', message: 'Failed', error: message });
         }
       }
     } finally {
       setIsProcessing(false);
     }
-  }, [isProcessing, patchJob, runJob]);
+  }, [isProcessing, patchJob, persistMeta, runJob]);
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
     audioEngine.cancel();
   }, []);
 
-  const retry = useCallback((id: string) => {
-    setJobs((current) =>
-      current.map((job) => {
-        if (job.id !== id) return job;
-        if (job.result) URL.revokeObjectURL(job.result.url);
+  const retry = useCallback(
+    (id: string) => {
+      setJobs((current) =>
+        current.map((job) => {
+          if (job.id !== id) return job;
+          if (job.result) URL.revokeObjectURL(job.result.url);
 
-        return {
-          ...job,
-          status: 'queued',
-          progress: 0,
-          message: 'Waiting in queue',
-          error: undefined,
-          result: undefined,
-          source: undefined,
-        };
-      })
-    );
-  }, []);
+          return {
+            ...job,
+            status: 'queued',
+            progress: 0,
+            message: 'Waiting in queue',
+            error: undefined,
+            result: undefined,
+            source: undefined,
+          };
+        })
+      );
+      void persistMeta(id, { status: 'queued', message: 'Waiting in queue' });
+    },
+    [persistMeta]
+  );
 
   useEffect(
     () => () => {
@@ -213,10 +486,14 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
     0
   );
   /** Audio the current settings would actually encode, honouring the preview limit. */
-  const plannedDurationSeconds = jobs.reduce(
-    (total, job) => total + renderedSeconds(options, job.analysis?.durationSeconds ?? 0),
-    0
-  );
+  const plannedDurationSeconds = jobs.reduce((total, job) => {
+    const entitled = entitledRef.current?.(job) ?? false;
+    const jobOptions = encodeOptionsForJob(
+      effectiveJobOptions(options, job.optionsOverride),
+      entitled
+    );
+    return total + renderedSeconds(jobOptions, job.analysis?.durationSeconds ?? 0);
+  }, 0);
 
   return {
     jobs,
@@ -230,5 +507,6 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
     processQueue,
     cancel,
     retry,
+    setJobOverride,
   };
 }

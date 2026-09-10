@@ -1,11 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  analyseAudio,
   computeChannelPeaks,
   computePeaks,
   computeRms,
+  inspectSource,
+  LARGE_FILE_NOTICE,
+  parseContainerDuration,
+  parseFlacDuration,
+  parseWavDuration,
+  planAnalysis,
+  prefixBlob,
+  resetSharedAudioContext,
   scalePeaks,
+  shouldSkipWaveform,
+  sourceMayCarryCover,
   summarise,
   toDbfs,
+  WAVEFORM_PREFIX_BYTES,
+  WAVEFORM_SKIP_BYTES,
 } from './analyze';
 
 function ramp(length: number, amplitude = 1): Float32Array {
@@ -133,5 +146,223 @@ describe('summarise', () => {
     );
     expect(summary.peakDbfs).toBeCloseTo(0, 5);
     expect(summary.rmsDbfs).toBeLessThan(0);
+  });
+});
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let index = 0; index < text.length; index += 1) {
+    view.setUint8(offset + index, text.charCodeAt(index));
+  }
+}
+
+function makeWavHeader(durationSeconds: number, sampleRate = 8000, channels = 1): ArrayBuffer {
+  const dataSize = durationSeconds * sampleRate * channels * 2;
+  const buffer = new ArrayBuffer(44);
+  const view = new DataView(buffer);
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataSize, true);
+  return buffer;
+}
+
+function makeWav(durationSeconds: number, sampleRate = 8000, channels = 1): ArrayBuffer {
+  const header = new Uint8Array(makeWavHeader(durationSeconds, sampleRate, channels));
+  const frames = durationSeconds * sampleRate * channels;
+  const body = new Uint8Array(frames * 2);
+  const combined = new Uint8Array(header.length + body.length);
+  combined.set(header);
+  combined.set(body, header.length);
+  return combined.buffer;
+}
+
+function makeFlacHeader(totalSamples: number, sampleRate: number): ArrayBuffer {
+  const buffer = new ArrayBuffer(42);
+  const view = new DataView(buffer);
+  writeAscii(view, 0, 'fLaC');
+  view.setUint32(4, 0x80000022, false);
+  view.setUint16(8, 4096, false);
+  view.setUint16(10, 4096, false);
+  const packed =
+    (BigInt(sampleRate) << 44n) | (0n << 41n) | (15n << 36n) | BigInt(totalSamples);
+  view.setBigUint64(18, packed, false);
+  return buffer;
+}
+
+const fakeBuffer = {
+  duration: 0.4,
+  sampleRate: 48000,
+  numberOfChannels: 1,
+  getChannelData: () => new Float32Array(8).fill(0.5),
+} as unknown as AudioBuffer;
+
+describe('container duration', () => {
+  it('reads a WAV data chunk against its byte rate', () => {
+    expect(parseWavDuration(makeWav(2.5))).toBeCloseTo(2.5, 5);
+  });
+
+  it('reads FLAC STREAMINFO total samples', () => {
+    expect(parseFlacDuration(makeFlacHeader(96000, 48000))).toBeCloseTo(2, 5);
+  });
+
+  it('returns null for unrelated bytes', () => {
+    expect(parseContainerDuration(new Uint8Array([1, 2, 3, 4]).buffer)).toBeNull();
+  });
+});
+
+describe('analysis plan', () => {
+  it('prefix-decodes ordinary library files', () => {
+    expect(planAnalysis(12 * 1024 * 1024)).toEqual({
+      kind: 'prefix',
+      maxBytes: WAVEFORM_PREFIX_BYTES,
+    });
+    expect(shouldSkipWaveform(12 * 1024 * 1024)).toBe(false);
+  });
+
+  it('skips Web Audio decode once the byte budget is reached', () => {
+    expect(planAnalysis(WAVEFORM_SKIP_BYTES)).toEqual({
+      kind: 'skip',
+      notice: LARGE_FILE_NOTICE,
+    });
+    expect(shouldSkipWaveform(WAVEFORM_SKIP_BYTES)).toBe(true);
+  });
+
+  it('slices only the leading prefix of a large blob', () => {
+    const source = new Blob([new Uint8Array(WAVEFORM_PREFIX_BYTES + 512)]);
+    expect(prefixBlob(source).size).toBe(WAVEFORM_PREFIX_BYTES);
+    expect(prefixBlob(new Blob(['abc']), 16).size).toBe(3);
+  });
+});
+
+describe('analyseAudio', () => {
+  const decodeAudioData = vi.fn<(data: ArrayBuffer) => Promise<AudioBuffer>>(async () => fakeBuffer);
+
+  afterEach(() => {
+    resetSharedAudioContext();
+    vi.unstubAllGlobals();
+    decodeAudioData.mockClear();
+  });
+
+  function installDecoder(): void {
+    resetSharedAudioContext();
+    vi.stubGlobal(
+      'AudioContext',
+      class FakeAudioContext {
+        decodeAudioData = decodeAudioData;
+        close() {
+          return Promise.resolve();
+        }
+      }
+    );
+  }
+
+  it('decodes only a prefix so a library track cannot OOM the tab', async () => {
+    installDecoder();
+    const payload = new Uint8Array(WAVEFORM_PREFIX_BYTES + 4096).fill(7);
+    const file = new File([payload], 'album.wav', { type: 'audio/wav' });
+
+    const analysis = await analyseAudio(file);
+
+    expect(analysis?.waveformPartial).toBe(true);
+    expect(decodeAudioData).toHaveBeenCalledTimes(1);
+    const decoded = decodeAudioData.mock.calls[0][0];
+    expect(decoded.byteLength).toBe(WAVEFORM_PREFIX_BYTES);
+  });
+
+  it('keeps full-file duration from a WAV header even when only a prefix is decoded', async () => {
+    installDecoder();
+    const file = new File(
+      [makeWavHeader(4, 8000), new Uint8Array(WAVEFORM_PREFIX_BYTES)],
+      'long.wav',
+      { type: 'audio/wav' }
+    );
+
+    const analysis = await analyseAudio(file);
+
+    expect(file.size).toBeGreaterThan(WAVEFORM_PREFIX_BYTES);
+    expect(analysis?.durationSeconds).toBeCloseTo(4, 5);
+    expect(analysis?.waveformPartial).toBe(true);
+  });
+});
+
+describe('inspectSource', () => {
+  const decodeAudioData = vi.fn(async () => fakeBuffer);
+
+  afterEach(() => {
+    resetSharedAudioContext();
+    vi.unstubAllGlobals();
+    decodeAudioData.mockClear();
+  });
+
+  it('skips decodeAudioData for files over the tab budget and still reports a notice', async () => {
+    resetSharedAudioContext();
+    vi.stubGlobal(
+      'AudioContext',
+      class FakeAudioContext {
+        decodeAudioData = decodeAudioData;
+        close() {
+          return Promise.resolve();
+        }
+      }
+    );
+
+    const file = new File(['RIFF'], 'concert.wav', { type: 'audio/wav' });
+    Object.defineProperty(file, 'size', { value: WAVEFORM_SKIP_BYTES });
+    const probe = vi.fn().mockResolvedValue({
+      durationSeconds: 412,
+      stream: { codec: 'flac', sampleRate: 96000, layout: 'stereo', bitrateKbps: null },
+    });
+
+    const inspected = await inspectSource(file, probe);
+
+    expect(decodeAudioData).not.toHaveBeenCalled();
+    expect(inspected.notice).toBe(LARGE_FILE_NOTICE);
+    expect(inspected.analysis?.durationSeconds).toBe(412);
+    expect(inspected.analysis?.peaks).toEqual([]);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block when the probe rejects', async () => {
+    const file = new File(['not-audio'], 'odd.m4a', { type: 'audio/mp4' });
+    Object.defineProperty(file, 'size', { value: WAVEFORM_SKIP_BYTES });
+
+    const inspected = await inspectSource(file, async () => {
+      throw new Error('engine cold');
+    });
+
+    expect(inspected.notice).toBe(LARGE_FILE_NOTICE);
+    expect(inspected.analysis).toBeUndefined();
+  });
+
+  it('probes containers that may carry cover art even when a header duration exists', async () => {
+    expect(sourceMayCarryCover({ name: 'album.flac', type: 'audio/flac' })).toBe(true);
+    expect(sourceMayCarryCover({ name: 'scratch.wav', type: 'audio/wav' })).toBe(false);
+
+    const probe = vi.fn().mockResolvedValue({
+      durationSeconds: 12,
+      stream: {
+        codec: 'flac',
+        sampleRate: 44100,
+        layout: 'stereo',
+        bitrateKbps: null,
+        hasCover: true,
+      },
+    });
+
+    const file = new File(['fLaC'], 'album.flac', { type: 'audio/flac' });
+    Object.defineProperty(file, 'size', { value: WAVEFORM_SKIP_BYTES });
+    const inspected = await inspectSource(file, probe);
+
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(inspected.source?.hasCover).toBe(true);
   });
 });

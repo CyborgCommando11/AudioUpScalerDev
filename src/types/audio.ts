@@ -1,10 +1,29 @@
 export type CodecId = 'flac' | 'alac' | 'wav' | 'aac' | 'mp3';
 
-export type LayoutId = 'stereo' | '5.1' | '7.1';
+export type LayoutId = 'stereo' | '4.0' | '5.0' | '5.1' | '7.1';
 
-export type UpmixPresetId = 'direct' | 'matrix' | 'cinematic';
+export interface EqCurvePoint {
+  hz: number;
+  gainDb: number;
+}
+
+export type UpmixPresetId =
+  | 'direct'
+  | 'matrix'
+  | 'cinematic'
+  | 'dialogue'
+  | 'music'
+  | 'ambient'
+  | 'bassDirect'
+  | 'itu'
+  | 'passthrough'
+  | 'custom';
 
 export type BitDepth = 16 | 24 | 32;
+
+export type LfeSlope = 6 | 12 | 24;
+
+export type SpatialSnapshotId = 'film' | 'music' | 'night' | 'dialogue' | 'club';
 
 export interface ProcessingOptions {
   codec: CodecId;
@@ -20,8 +39,43 @@ export interface ProcessingOptions {
   surroundLevel: number;
   centerLevel: number;
   lfeLevel: number;
+  /** 1 keeps the stereo width; 0 collapses the fronts to mid. */
+  frontWidth: number;
+  /** 0 leaves the mid in the fronts; 1 pulls it into the centre. */
+  centerExtract: number;
+  rearLevel: number;
+  sideLevel: number;
+  rearDelayMs: number;
+  sideDelayMs: number;
+  surroundHpfHz: number;
+  /** 0 disables the surround low-pass. */
+  surroundLpfHz: number;
+  /** 0 disables the optional front high-pass. */
+  frontHpfHz: number;
+  surroundPhaseInvert: boolean;
+  /** Wet mix for surround `aecho`. Echo is skipped when this or the delay is 0. */
+  surroundEchoMix: number;
+  /** 0 disables `aecho` on the surrounds. */
+  surroundEchoMs: number;
+  surroundEchoDecay: number;
+  lfeSlope: LfeSlope;
+  /** Set when a named snapshot was applied and no spatial slider has been moved since. */
+  spatialSnapshotId?: SpatialSnapshotId | null;
   normalize: boolean;
   targetLufs: number;
+  /** When false the house curve is omitted from the graph. */
+  eqEnabled: boolean;
+  eqLowHz: number;
+  eqLowDb: number;
+  eqLowQ: number;
+  eqMidHz: number;
+  eqMidDb: number;
+  eqMidQ: number;
+  eqHighHz: number;
+  eqHighDb: number;
+  eqHighQ: number;
+  /** Optional imported REW / text house curve. Null means no imported points. */
+  eqCurve: EqCurvePoint[] | null;
 }
 
 export type JobStatus =
@@ -38,6 +92,8 @@ export interface SourceStreamInfo {
   sampleRate: number;
   layout: string;
   bitrateKbps: number | null;
+  /** True when FFmpeg reported an attached picture / video stream on the source. */
+  hasCover?: boolean;
 }
 
 export interface AudioAnalysis {
@@ -50,6 +106,12 @@ export interface AudioAnalysis {
   channelPeaks: number[];
   peakDbfs: number;
   rmsDbfs: number;
+  /**
+   * True when `peaks` come from a leading prefix rather than the whole file.
+   * `durationSeconds` is still the full title when a header or FFmpeg probe
+   * supplied it.
+   */
+  waveformPartial?: boolean;
 }
 
 export interface JobResult {
@@ -74,7 +136,24 @@ export interface Job {
   source?: SourceStreamInfo;
   result?: JobResult;
   error?: string;
+  /** Non-fatal user-visible note, e.g. waveform skipped for a large file. */
+  notice?: string;
   options: ProcessingOptions;
+  /**
+   * Patch applied over the batch settings for this track only.
+   * Omitted / empty means the job follows the desk.
+   */
+  optionsOverride?: Partial<ProcessingOptions> | null;
+  /**
+   * Stable id for this enqueue. Restored from IndexedDB with the source
+   * bytes; a cleared then re-queued file gets a new one.
+   */
+  queueUseId: string;
+  /**
+   * SHA-256(source bytes || settings_canonical). Missing until the hash
+   * worker finishes — downloads stay locked until it is present.
+   */
+  fileIdentity?: string;
 }
 
 export interface HistoryEntry {
@@ -92,6 +171,9 @@ export interface HistoryEntry {
   source_size?: number | null;
   duration_seconds?: number | null;
   normalized?: boolean | null;
+  queue_use_id?: string | null;
+  file_identity?: string | null;
+  entitled?: boolean | null;
 }
 
 export type HistoryDraft = Omit<HistoryEntry, 'id' | 'processed_at'> & {
