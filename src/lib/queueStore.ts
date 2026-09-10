@@ -78,7 +78,7 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
     notice: record.notice,
     analysis: record.analysis,
     source: record.source,
-    options: record.options ?? { ...DEFAULT_OPTIONS },
+    options: record.options ? { ...DEFAULT_OPTIONS, ...record.options } : { ...DEFAULT_OPTIONS },
   };
 }
 

@@ -6,6 +6,7 @@ import {
   PREVIEW_LENGTHS,
   SAMPLE_RATES,
 } from '../audio/codecs';
+import { BASE_SPATIAL, clampSpatialPatch } from '../audio/spatial';
 
 export const SETTINGS_KEY = 'audio-upscaler.settings.v1';
 
@@ -44,64 +45,28 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   if (typeof input.bitrateKbps === 'number') {
     merged.bitrateKbps = clamp(input.bitrateKbps, 64, 1024, DEFAULT_OPTIONS.bitrateKbps);
   }
-  if (typeof input.lfeCrossoverHz === 'number') {
-    merged.lfeCrossoverHz = clamp(input.lfeCrossoverHz, 40, 250, DEFAULT_OPTIONS.lfeCrossoverHz);
+
+  const spatial = clampSpatialPatch(input);
+  Object.assign(merged, spatial);
+
+  // Older settings only stored a single surround level / delay. Fill the
+  // independent rear/side knobs so a refresh does not jump back to defaults.
+  if (typeof input.rearLevel !== 'number' && typeof input.surroundLevel === 'number') {
+    merged.rearLevel = merged.surroundLevel;
+    merged.sideLevel = merged.surroundLevel;
   }
-  if (typeof input.surroundDelayMs === 'number') {
-    merged.surroundDelayMs = clamp(input.surroundDelayMs, 0, 60, DEFAULT_OPTIONS.surroundDelayMs);
-  }
-  if (typeof input.surroundLevel === 'number') {
-    merged.surroundLevel = clamp(input.surroundLevel, 0, 1.5, DEFAULT_OPTIONS.surroundLevel);
-  }
-  if (typeof input.centerLevel === 'number') {
-    merged.centerLevel = clamp(input.centerLevel, 0, 1.5, DEFAULT_OPTIONS.centerLevel);
-  }
-  if (typeof input.lfeLevel === 'number') {
-    merged.lfeLevel = clamp(input.lfeLevel, 0, 1.5, DEFAULT_OPTIONS.lfeLevel);
-  }
-  if (typeof input.frontWidth === 'number') {
-    merged.frontWidth = clamp(input.frontWidth, 0, 1, DEFAULT_OPTIONS.frontWidth);
-  }
-  if (typeof input.centerExtract === 'number') {
-    merged.centerExtract = clamp(input.centerExtract, 0, 1, DEFAULT_OPTIONS.centerExtract);
-  }
-  if (typeof input.rearLevel === 'number') {
-    merged.rearLevel = clamp(input.rearLevel, 0, 1.5, DEFAULT_OPTIONS.rearLevel);
-  }
-  if (typeof input.sideLevel === 'number') {
-    merged.sideLevel = clamp(input.sideLevel, 0, 1.5, DEFAULT_OPTIONS.sideLevel);
-  }
-  if (typeof input.rearDelayMs === 'number') {
-    merged.rearDelayMs = clamp(input.rearDelayMs, 0, 80, DEFAULT_OPTIONS.rearDelayMs);
-  }
-  if (typeof input.sideDelayMs === 'number') {
-    merged.sideDelayMs = clamp(input.sideDelayMs, 0, 80, DEFAULT_OPTIONS.sideDelayMs);
-  }
-  if (typeof input.surroundHpfHz === 'number') {
-    merged.surroundHpfHz = clamp(input.surroundHpfHz, 20, 400, DEFAULT_OPTIONS.surroundHpfHz);
-  }
-  if (typeof input.surroundLpfHz === 'number') {
-    merged.surroundLpfHz = clamp(input.surroundLpfHz, 0, 12000, DEFAULT_OPTIONS.surroundLpfHz);
-  }
-  if (typeof input.frontHpfHz === 'number') {
-    merged.frontHpfHz = clamp(input.frontHpfHz, 0, 250, DEFAULT_OPTIONS.frontHpfHz);
-  }
-  if (typeof input.surroundPhaseInvert === 'boolean') {
-    merged.surroundPhaseInvert = input.surroundPhaseInvert;
-  }
-  if (typeof input.surroundEchoMs === 'number') {
-    merged.surroundEchoMs = clamp(input.surroundEchoMs, 0, 200, DEFAULT_OPTIONS.surroundEchoMs);
-  }
-  if (typeof input.surroundEchoDecay === 'number') {
-    merged.surroundEchoDecay = clamp(
-      input.surroundEchoDecay,
+  if (typeof input.rearDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
+    merged.rearDelayMs = merged.surroundDelayMs;
+    merged.sideDelayMs = clamp(
+      merged.surroundDelayMs / 2,
       0,
-      0.9,
-      DEFAULT_OPTIONS.surroundEchoDecay
+      80,
+      BASE_SPATIAL.sideDelayMs
     );
   }
-  if (input.lfeSlope === 6 || input.lfeSlope === 12 || input.lfeSlope === 24) {
-    merged.lfeSlope = input.lfeSlope;
+  if (typeof input.normalize === 'boolean') merged.normalize = input.normalize;
+  if (typeof input.targetLufs === 'number') {
+    merged.targetLufs = clamp(input.targetLufs, -30, -8, DEFAULT_OPTIONS.targetLufs);
   }
   if (input.spatialSnapshotId === null) {
     merged.spatialSnapshotId = null;
@@ -113,10 +78,6 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
     input.spatialSnapshotId === 'club'
   ) {
     merged.spatialSnapshotId = input.spatialSnapshotId;
-  }
-  if (typeof input.normalize === 'boolean') merged.normalize = input.normalize;
-  if (typeof input.targetLufs === 'number') {
-    merged.targetLufs = clamp(input.targetLufs, -30, -8, DEFAULT_OPTIONS.targetLufs);
   }
 
   return merged;
