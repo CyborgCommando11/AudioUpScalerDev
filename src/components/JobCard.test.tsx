@@ -102,7 +102,7 @@ describe('JobCard', () => {
     const user = userEvent.setup();
     const { onDownload } = renderCard(completedJob());
 
-    await user.click(screen.getByRole('button', { name: /^Download$/ }));
+    await user.click(screen.getByRole('button', { name: /Download locally/ }));
     expect(onDownload).toHaveBeenCalledTimes(1);
   });
 
@@ -123,7 +123,7 @@ describe('JobCard', () => {
 
     expect(screen.getByRole('button', { name: /Download locked/ })).toBeDisabled();
     expect(screen.getByText(/This is a free preview/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save to My Cloud/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save to my cloud/ })).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: /^Pay to download$/ }));
     expect(onPay).toHaveBeenCalledTimes(1);
@@ -159,8 +159,51 @@ describe('JobCard', () => {
       />
     );
 
-    await user.click(screen.getByRole('button', { name: /^Download$/ }));
+    await user.click(screen.getByRole('button', { name: /Download locally/ }));
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Save to my cloud and Both on a paid full render', async () => {
+    const user = userEvent.setup();
+    const onSaveToCloud = vi.fn();
+    const onDownloadAndCloud = vi.fn();
+    const onDownload = vi.fn();
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 0 } })}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+        cloudLocked={false}
+        cloudStatus="idle"
+        onSaveToCloud={onSaveToCloud}
+        onDownloadAndCloud={onDownloadAndCloud}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Save to my cloud$/ }));
+    expect(onSaveToCloud).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: /^Both$/ }));
+    expect(onDownloadAndCloud).toHaveBeenCalledTimes(1);
+    expect(onDownload).not.toHaveBeenCalled();
+  });
+
+  it('keeps Save to my cloud locked on a paid preview until the full encode', () => {
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 30 } })}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+        needsFullEncode
+        onEncodeFull={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('cloud-preview-locked')).toBeDisabled();
+    expect(screen.getByTestId('encode-full')).toBeInTheDocument();
   });
 
   it('offers channel stems for a completed surround render', async () => {

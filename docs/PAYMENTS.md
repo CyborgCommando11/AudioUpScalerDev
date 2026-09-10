@@ -157,11 +157,11 @@ This is end-user checkout, not a Cloud Agent paying for APIs. Do not implement S
 
 ---
 
-## Slice G — My Cloud is per file
+## Slice G — My Cloud is per file (done)
 
 Upload remains **after that file’s purchase**, per file. Preview bytes never upload. A paid file in a batch may sync; its unpaid neighbours must not. A cloud failure must not block a local download that is already entitled.
 
-Hosted vs BYO Supabase is unchanged; the gate is the per-file entitlement, not “this account is premium.”
+Hosted vs BYO Supabase is the storage target; the gate is the per-file entitlement, not “this account is premium.” See [`docs/MY_CLOUD.md`](MY_CLOUD.md).
 
 ---
 

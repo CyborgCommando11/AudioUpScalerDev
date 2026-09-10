@@ -101,7 +101,7 @@ Shipped on `agent/per-file-payments-26a1`. Preview stays free and local. **Each 
 - Entitlement identity: `SHA-256(source bytes + codec|layout|rate|preset)` plus a persisted `queue_use_id`.
 - Restored queue keeps the same `queue_use_id` (paid jobs stay unlocked). Cleared then re-queued mints a new id.
 - Batch of N = N line items / N entitlements. Download all and save-to-folder include paid items only.
-- Locked until that file is paid: Download, Download all, history full-file download, save-to-folder, Save to My Cloud (Slice G remains a plan-only lock).
+- Locked until that file is paid: Download, Download all, history full-file download, save-to-folder, Save to My Cloud.
 - Fail closed: missing identity, missing auth, offline without a signed cache, or a non-paid row keeps the control locked.
 - Offline: cache a signed, expiring grant for that `queue_use_id` only; re-validate when online.
 - Stripe Checkout + Supabase Auth / `entitlements` RLS / Edge Functions (`create-checkout-session`, `stripe-webhook`, `can-export`). A full live webhook is environment-dependent; the client lock/unlock path is complete. `VITE_PAYMENTS_DEV_UNLOCK` is an explicit test bypass and defaults OFF.
@@ -111,29 +111,31 @@ Canonical rules: [`docs/PAYMENTS.md`](PAYMENTS.md).
 
 ---
 
-## Slice G — Easy Supabase “My Cloud” after that file’s purchase (plan only)
+## Slice G — Easy Supabase “My Cloud” after that file’s purchase (done)
 
-After **that file’s** purchase (per-file entitlement in [`docs/PAYMENTS.md`](PAYMENTS.md)), users may optionally upload that paid full render to **their** cloud, not a shared app bucket by default. Unpaid neighbours in a batch must not upload. **Do not implement in the Slice A PR.**
+Shipped on `agent/my-cloud-upload-26a1`. After **that file’s** purchase (per-file entitlement in [`docs/PAYMENTS.md`](PAYMENTS.md)), users may optionally upload that paid full render to **their** cloud. Unpaid neighbours in a batch must not upload. Preview files never upload. A cloud failure does not block local download.
 
 ### Onboarding
 
 In-app **Connect your Supabase** wizard:
 
-- Project URL + anon key (already `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`).
-- One-click SQL pack in `supabase/migrations/` that creates Auth-ready tables: per-file `entitlements` (see [`docs/PAYMENTS.md`](PAYMENTS.md)), `user_library` metadata, Storage bucket `renders` with RLS so `user_id` can only read/write their own objects.
-
-Two modes:
+- Project URL + anon key (`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` plus a runtime / `localStorage` BYO path so a user can paste a project without rebuilding).
+- Copy-paste SQL pack in `supabase/migrations/` (and the wizard): per-file `entitlements`, `user_library` metadata, Storage bucket `renders` with RLS so `user_id` can only read/write their own objects.
+- Checklist: enable Storage, Auth email, RLS. Never paste the service role key.
 
 | Mode | Who stores the audio | Notes |
 | --- | --- | --- |
-| **Hosted** | The app’s Supabase project | User signs in. **Per-file** paid renders can sync to their library. This **is** uploading audio they chose to store — opt-in, after that file’s purchase, never for preview files. |
-| **BYO Supabase** | The user’s project | Paste their credentials. This is the easy integration platform. Ship a copy-paste migration and a checklist: enable Storage, Auth email, RLS policies. |
+| **Hosted** | The app’s Supabase project | User signs in. **Per-file** paid renders can sync to their library. This **uploads audio they chose to store** — opt-in, after that file’s purchase, never for preview files. |
+| **BYO Supabase** | The user’s project | Paste their credentials. App uses their project. |
+| **This browser** | IndexedDB stand-in | So Save to my cloud is not a dead button when no project is configured. Clearly not hosted Storage. |
 
 ### UI
 
 On a completed paid job the actions are **Download locally** | **Save to my cloud** | **Both**. Show sync state, quota, and delete-from-cloud.
 
-Keep existing history **metadata** sync separate from audio blob sync. A cloud failure must not block local download.
+History **metadata** sync stays separate from audio blob sync.
+
+Deploy checklist: [`docs/MY_CLOUD.md`](MY_CLOUD.md). A live hosted upload needs a real Supabase project; unit tests use a Storage double that enforces the same `{user_id}/…` RLS shape.
 
 ---
 
