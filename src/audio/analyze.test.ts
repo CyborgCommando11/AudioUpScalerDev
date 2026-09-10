@@ -243,7 +243,7 @@ describe('analysis plan', () => {
 });
 
 describe('analyseAudio', () => {
-  const decodeAudioData = vi.fn(async () => fakeBuffer);
+  const decodeAudioData = vi.fn<(data: ArrayBuffer) => Promise<AudioBuffer>>(async () => fakeBuffer);
 
   afterEach(() => {
     resetSharedAudioContext();
@@ -273,7 +273,7 @@ describe('analyseAudio', () => {
 
     expect(analysis?.waveformPartial).toBe(true);
     expect(decodeAudioData).toHaveBeenCalledTimes(1);
-    const decoded = decodeAudioData.mock.calls[0][0] as ArrayBuffer;
+    const decoded = decodeAudioData.mock.calls[0][0];
     expect(decoded.byteLength).toBe(WAVEFORM_PREFIX_BYTES);
   });
 
