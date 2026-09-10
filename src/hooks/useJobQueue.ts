@@ -9,6 +9,7 @@ import {
   parseSourceStream,
 } from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
+import { agentLog, agentMemory } from '../lib/agentDebug';
 import { effectiveJobOptions } from '../lib/settings';
 import { isPaymentsEnabled } from '../lib/payments/config';
 import { encodeOptionsForJob } from '../lib/payments/gates';
@@ -376,14 +377,51 @@ export function useJobQueue({
       });
 
       const blob = new Blob([result.data], { type: result.mimeType });
+      // #region agent log
+      agentLog({
+        hypothesisId: 'A,B',
+        location: 'src/hooks/useJobQueue.ts:380',
+        message: 'Output Blob built; full analysis starting',
+        data: {
+          outputBytes: blob.size,
+          durationSeconds,
+          channels: jobOptions.layout,
+          sampleRate: jobOptions.sampleRate,
+          ...agentMemory(),
+        },
+      });
+      // #endregion
       const outputAnalysis = await analyseAudio(blob, 240, {
         maxBytes: blob.size,
       });
+      // #region agent log
+      agentLog({
+        hypothesisId: 'A',
+        location: 'src/hooks/useJobQueue.ts:397',
+        message: 'Full output analysis completed',
+        data: {
+          analysisPresent: Boolean(outputAnalysis),
+          analyzedChannels: outputAnalysis?.channels ?? null,
+          peakCount: outputAnalysis?.channelPeaks.length ?? 0,
+          ...agentMemory(),
+        },
+      });
+      // #endregion
+
+      const resultUrl = URL.createObjectURL(blob);
+      // #region agent log
+      agentLog({
+        hypothesisId: 'D',
+        location: 'src/hooks/useJobQueue.ts:411',
+        message: 'Output object URL created',
+        data: { outputBytes: blob.size, ...agentMemory() },
+      });
+      // #endregion
 
       const jobResult: JobResult = {
         blob,
         filename: result.filename,
-        url: URL.createObjectURL(blob),
+        url: resultUrl,
         peaks: outputAnalysis?.peaks ?? [],
         channelPeaks: outputAnalysis?.channelPeaks ?? [],
         elapsedMs: result.elapsedMs,
@@ -399,6 +437,14 @@ export function useJobQueue({
           : 'Complete',
         result: jobResult,
       });
+      // #region agent log
+      agentLog({
+        hypothesisId: 'C,D,E',
+        location: 'src/hooks/useJobQueue.ts:439',
+        message: 'Complete state patch queued',
+        data: { hasCompletionCallback: Boolean(completedRef.current), ...agentMemory() },
+      });
+      // #endregion
 
       jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
       await storeRef.current.remove(job.id);
