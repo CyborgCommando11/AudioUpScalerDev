@@ -1,4 +1,4 @@
-import { Cloud, Download, HardDrive, History, Trash2 } from 'lucide-react';
+import { Cloud, Download, HardDrive, History, Lock, Trash2 } from 'lucide-react';
 import { HistoryEntry } from '../types/audio';
 import { HistoryMode } from '../lib/history';
 import { UPMIX_PRESETS } from '../audio/codecs';
@@ -12,6 +12,8 @@ interface HistoryPanelProps {
   /** Entries whose rendered audio is still held on disk. */
   downloadableIds?: Set<string>;
   onDownload?: (id: string) => void;
+  /** History rows whose full file has a verified per-file entitlement. */
+  entitledIds?: Set<string>;
 }
 
 const BADGES = [
@@ -46,6 +48,7 @@ export function HistoryPanel({
   onClear,
   onRemove,
   downloadableIds,
+  entitledIds,
   onDownload,
 }: HistoryPanelProps) {
   return (
@@ -126,7 +129,7 @@ export function HistoryPanel({
                   {formatRelativeTime(entry.processed_at)}
                 </span>
                 <div className="mt-1 flex items-center gap-1">
-                  {downloadableIds?.has(entry.id) && onDownload && (
+                  {downloadableIds?.has(entry.id) && onDownload && entitledIds?.has(entry.id) && (
                     <button
                       type="button"
                       onClick={() => onDownload(entry.id)}
@@ -136,6 +139,19 @@ export function HistoryPanel({
                       <Download className="h-3.5 w-3.5" />
                     </button>
                   )}
+                  {downloadableIds?.has(entry.id) &&
+                    onDownload &&
+                    entitledIds &&
+                    !entitledIds.has(entry.id) && (
+                      <span
+                        role="img"
+                        aria-label={`Full download locked for ${entry.output_filename}`}
+                        title="Full download is locked until this file is paid."
+                        className="rounded-md p-1 text-slate-600"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                      </span>
+                    )}
                   <button
                     type="button"
                     onClick={() => onRemove(entry.id)}

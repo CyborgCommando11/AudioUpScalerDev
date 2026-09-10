@@ -1,0 +1,11 @@
+# Minimal functions config. stripe-webhook must accept Stripe's unsigned JWT
+# because authenticity comes from Stripe-Signature instead.
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.create-checkout-session]
+verify_jwt = true
+
+[functions.can-export]
+verify_jwt = true

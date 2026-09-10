@@ -93,6 +93,7 @@ describe('HistoryPanel', () => {
         onClear={vi.fn()}
         onRemove={vi.fn()}
         downloadableIds={new Set(['kept'])}
+        entitledIds={new Set(['kept'])}
         onDownload={onDownload}
       />
     );
@@ -107,6 +108,23 @@ describe('HistoryPanel', () => {
   it('hides downloads entirely when nothing is stored', () => {
     render(<HistoryPanel entries={[entry()]} mode="local" onClear={vi.fn()} onRemove={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
+  });
+
+  it('locks a stored preview-only history row until that file is paid', () => {
+    render(
+      <HistoryPanel
+        entries={[entry({ id: 'preview' })]}
+        mode="local"
+        onClear={vi.fn()}
+        onRemove={vi.fn()}
+        downloadableIds={new Set(['preview'])}
+        entitledIds={new Set()}
+        onDownload={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Full download locked/)).toBeInTheDocument();
   });
 
   it('removes a single entry on request', async () => {
