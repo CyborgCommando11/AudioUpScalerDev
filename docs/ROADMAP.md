@@ -28,7 +28,7 @@ Out of scope for Slice A: payments, Stripe, audio upload, new engines, new spati
 
 ---
 
-## Slice B — Spatial desk (later)
+## Slice B — Spatial desk (this PR)
 
 A mixing desk for the existing engines, still patch-only settings.
 
