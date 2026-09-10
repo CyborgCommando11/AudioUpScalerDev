@@ -27,6 +27,7 @@ describe('spatial snapshots', () => {
     expect(patch.spatialSnapshotId).toBe('dialogue');
     expect(patch.centerLevel).toBe(1);
     expect(patch.centerExtract).toBe(0.4);
+    expect(patch.surroundLevel).toBe(0.21);
     expect(matchingSnapshotId({ ...DEFAULT_OPTIONS, ...patch })).toBe('dialogue');
   });
 

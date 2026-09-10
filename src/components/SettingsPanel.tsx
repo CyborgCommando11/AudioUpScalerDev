@@ -69,7 +69,7 @@ function Slider({ label, value, min, max, step, suffix, disabled, hint, onChange
           {label}
         </label>
         <span className="font-mono text-xs text-cyan-300">
-          {value}
+          {Number.isInteger(step) ? value : Number(value.toFixed(String(step).split('.')[1]?.length ?? 2))}
           {suffix}
         </span>
       </div>

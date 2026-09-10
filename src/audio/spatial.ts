@@ -203,9 +203,13 @@ export const BASE_SPATIAL: SpatialSettings = {
 
 function spatial(patch: Partial<SpatialSettings>): SpatialSettings {
   const settings = { ...BASE_SPATIAL, ...patch };
-  settings.surroundLevel = (settings.rearLevel + settings.sideLevel) / 2;
+  settings.surroundLevel = coefNumber((settings.rearLevel + settings.sideLevel) / 2);
   settings.surroundDelayMs = settings.rearDelayMs;
   return settings;
+}
+
+function coefNumber(value: number): number {
+  return Math.round(value * 10000) / 10000;
 }
 
 export const SPATIAL_SNAPSHOTS: Record<SpatialSnapshotId, SpatialSnapshot> = {
