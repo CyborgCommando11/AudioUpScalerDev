@@ -212,6 +212,41 @@ describe('JobCard', () => {
     expect(screen.getByTestId('encode-full')).toBeInTheDocument();
   });
 
+  it('shows no lock and no payment copy when payments are disabled', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 0 } })}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        onSaveToCloud={vi.fn()}
+        onPay={vi.fn()}
+        downloadLocked={false}
+        cloudLocked={false}
+        cloudStatus="idle"
+        paymentsEnabled={false}
+      />
+    );
+
+    expect(screen.queryByTestId('download-locked')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cloud-locked')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Pay to download$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/free preview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/paid/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('save-to-cloud')).toHaveAttribute(
+      'title',
+      'Uploads audio you chose to store. Nothing uploads until you press this.'
+    );
+    expect(screen.getByTestId('cloud-sync-status')).toHaveTextContent(
+      /nothing leaves the tab until you press Save/
+    );
+
+    await user.click(screen.getByTestId('download-ready'));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
   it('offers channel stems for a completed surround render', async () => {
     const user = userEvent.setup();
     const onExportStems = vi.fn();

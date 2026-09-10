@@ -519,7 +519,9 @@ export function JobCard({
                     disabled={cloudLocked || cloudStatus === 'uploading'}
                     title={
                       cloudLocked
-                        ? 'Save to my cloud is locked until this file is paid.'
+                        ? paymentsEnabled
+                          ? 'Save to my cloud is locked until this file is paid.'
+                          : 'Save to my cloud is unavailable for this render.'
                         : paymentsEnabled
                           ? 'Uploads the paid full render you chose to store. Never preview files.'
                           : 'Uploads audio you chose to store. Nothing uploads until you press this.'

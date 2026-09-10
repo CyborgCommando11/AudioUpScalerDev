@@ -1,6 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { placeholderAnalysis } from '../audio/analyze';
 import { DEFAULT_OPTIONS } from '../audio/codecs';
 import { QueueStore } from '../lib/queueStore';
 import { useJobQueue } from './useJobQueue';
@@ -138,5 +139,46 @@ describe('useJobQueue', () => {
 
     await waitFor(() => expect(result.current.jobs).toHaveLength(0));
     await expect(store.restore()).resolves.toEqual([]);
+  });
+
+  /**
+   * The audio a queued two-minute track would actually encode. This is the
+   * same `encodeOptionsForJob` decision the render takes, so it shows whether
+   * the payment flag reaches the encode without booting the wasm engine.
+   */
+  async function plannedSecondsFor(paymentsEnabled: boolean, entitled: boolean) {
+    const store = new QueueStore(new IDBFactory());
+    await store.put({
+      id: 'seeded',
+      file: new File(['sound'], 'long.wav', { type: 'audio/wav' }),
+      status: 'queued',
+      message: 'Waiting in queue',
+      options: { ...DEFAULT_OPTIONS, previewSeconds: 0 },
+      analysis: { ...placeholderAnalysis(120) },
+    });
+
+    const { result } = renderHook(() =>
+      useJobQueue({
+        options: { ...DEFAULT_OPTIONS, previewSeconds: 0 },
+        store,
+        isEntitled: () => entitled,
+        paymentsEnabled,
+      })
+    );
+
+    await waitFor(() => expect(result.current.jobs).toHaveLength(1));
+    return result.current.plannedDurationSeconds;
+  }
+
+  it('plans a full-length encode when payments are disabled', async () => {
+    await expect(plannedSecondsFor(false, false)).resolves.toBe(120);
+  });
+
+  it('plans a capped preview for an unpaid job when payments are enabled', async () => {
+    await expect(plannedSecondsFor(true, false)).resolves.toBe(30);
+  });
+
+  it('plans a full-length encode for a paid job when payments are enabled', async () => {
+    await expect(plannedSecondsFor(true, true)).resolves.toBe(120);
   });
 });
