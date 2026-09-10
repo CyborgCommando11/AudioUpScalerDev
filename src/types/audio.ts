@@ -2,7 +2,17 @@ export type CodecId = 'flac' | 'alac' | 'wav' | 'aac' | 'mp3';
 
 export type LayoutId = 'stereo' | '5.1' | '7.1';
 
-export type UpmixPresetId = 'direct' | 'matrix' | 'cinematic';
+export type UpmixPresetId =
+  | 'direct'
+  | 'matrix'
+  | 'cinematic'
+  | 'dialogue'
+  | 'music'
+  | 'ambient'
+  | 'bassDirect'
+  | 'itu'
+  | 'passthrough'
+  | 'custom';
 
 export type BitDepth = 16 | 24 | 32;
 

@@ -154,8 +154,10 @@ export function SettingsPanel({
 
   const sampleRates = codec.sampleRates ?? [...SAMPLE_RATES];
   const showUpmixControls = options.layout !== 'stereo';
-  const cinematic = showUpmixControls && options.preset === 'cinematic';
-  const matrixLike = showUpmixControls && options.preset !== 'direct';
+  const copySurrounds =
+    options.preset === 'direct' ||
+    options.preset === 'bassDirect' ||
+    options.preset === 'passthrough';
   const knob = (key: Parameters<typeof spatialControlEnabled>[0]) =>
     disabled || !spatialControlEnabled(key, options.preset, options.layout);
 
@@ -575,9 +577,11 @@ export function SettingsPanel({
                   suffix="×"
                   disabled={knob('rearLevel')}
                   hint={
-                    matrixLike
-                      ? 'Gain for BL/BR after the difference extract.'
-                      : 'Direct copy duplicates the fronts into the rears.'
+                    copySurrounds
+                      ? 'Direct-style engines duplicate the fronts into the rears.'
+                      : options.preset === 'itu'
+                        ? 'In-phase gain for BL/BR so a later stereo fold does not comb.'
+                        : 'Gain for BL/BR after the difference extract.'
                   }
                   onChange={(rearLevel) => spatial({ rearLevel })}
                 />
@@ -601,9 +605,9 @@ export function SettingsPanel({
                   suffix=" ms"
                   disabled={knob('rearDelayMs')}
                   hint={
-                    cinematic
+                    spatialControlEnabled('rearDelayMs', options.preset, options.layout)
                       ? 'Decorrelating delay on BL/BR. Independent of the side pair.'
-                      : 'Available with the Cinematic preset — the matrix pan chain has no delay.'
+                      : 'This engine’s graph has no delay stage.'
                   }
                   onChange={(rearDelayMs) => spatial({ rearDelayMs, surroundDelayMs: rearDelayMs })}
                 />
@@ -637,9 +641,9 @@ export function SettingsPanel({
                   suffix=" Hz"
                   disabled={knob('lfeCrossoverHz')}
                   hint={
-                    cinematic
+                    spatialControlEnabled('lfeCrossoverHz', options.preset, options.layout)
                       ? 'LFE low-pass corner. Surround high-pass is a separate control.'
-                      : 'Available with the Cinematic preset.'
+                      : 'This engine’s graph does not filter the LFE.'
                   }
                   onChange={(lfeCrossoverHz) => spatial({ lfeCrossoverHz })}
                 />
@@ -651,7 +655,7 @@ export function SettingsPanel({
                   step={5}
                   suffix=" Hz"
                   disabled={knob('surroundHpfHz')}
-                  hint="Independent of the LFE low-pass. Cinematic graph only."
+                  hint="Independent of the LFE low-pass. Branched graphs only."
                   onChange={(surroundHpfHz) => spatial({ surroundHpfHz })}
                 />
                 <Slider

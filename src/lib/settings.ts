@@ -2,6 +2,7 @@ import { ProcessingOptions } from '../types/audio';
 import {
   CODECS,
   DEFAULT_OPTIONS,
+  isUpmixPresetId,
   LAYOUTS,
   PREVIEW_LENGTHS,
   SAMPLE_RATES,
@@ -27,9 +28,7 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
 
   if (input.codec && input.codec in CODECS) merged.codec = input.codec;
   if (input.layout && input.layout in LAYOUTS) merged.layout = input.layout;
-  if (input.preset && ['direct', 'matrix', 'cinematic'].includes(input.preset)) {
-    merged.preset = input.preset;
-  }
+  if (isUpmixPresetId(input.preset)) merged.preset = input.preset;
   if (typeof input.sampleRate === 'number' && SAMPLE_RATES.includes(input.sampleRate as never)) {
     merged.sampleRate = input.sampleRate;
   }

@@ -2,14 +2,18 @@ import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
 import {
   differenceGains,
+  engineBranchStyle,
+  engineGraphKind,
   formatStereo,
   frontGains,
   frontPanFilter,
   isIdentityFront,
+  ITU_DOWNMIX,
   lfeLowpassChain,
   midGains,
   pickSpatial,
   surroundEchoFilter,
+  type EngineBranchStyle,
 } from './spatial';
 
 export interface FilterGraph {
@@ -39,17 +43,46 @@ function volumeFilter(gain: number): string {
   return `volume=${String(Math.round(gain * 10000) / 10000)}`;
 }
 
+function panFronts(
+  spatial: ReturnType<typeof pickSpatial>,
+  copyFronts: boolean
+): { fl: string; fr: string } {
+  if (copyFronts || isIdentityFront(spatial)) return { fl: 'c0', fr: 'c1' };
+  const { fl, fr } = frontGains(spatial);
+  return { fl: formatStereo(fl), fr: formatStereo(fr) };
+}
+
+function ituPanMatrix(layout: LayoutId, options: ProcessingOptions): string {
+  const spatial = pickSpatial(options);
+  const fronts = panFronts(spatial, false);
+  const rear = Math.round(ITU_DOWNMIX * spatial.rearLevel * 10000) / 10000;
+  const side = Math.round(ITU_DOWNMIX * spatial.sideLevel * 10000) / 10000;
+
+  const channels: string[] = [
+    `FL=${fronts.fl}`,
+    `FR=${fronts.fr}`,
+    `FC=${formatStereo(midGains(spatial.centerLevel * ITU_DOWNMIX))}`,
+    `LFE=${formatStereo(midGains(spatial.lfeLevel))}`,
+    `BL=${rear}*c0`,
+    `BR=${rear}*c1`,
+  ];
+
+  if (layout === '7.1') {
+    channels.push(`SL=${side}*c0`, `SR=${side}*c1`);
+  }
+
+  return `pan=${LAYOUTS[layout].ffmpegLayout}|${channels.join('|')}`;
+}
+
 function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
+  if (options.preset === 'itu') return ituPanMatrix(layout, options);
+
   const spatial = pickSpatial(options);
   const silentLfe = options.preset === 'direct';
   const invert = spatial.surroundPhaseInvert && options.preset !== 'direct';
   const rear = differenceGains(spatial.rearLevel, invert);
   const side = differenceGains(spatial.sideLevel, invert);
-  const { fl, fr } = frontGains(spatial);
-  const fronts =
-    options.preset === 'direct' || isIdentityFront(spatial)
-      ? { fl: 'c0', fr: 'c1' }
-      : { fl: formatStereo(fl), fr: formatStereo(fr) };
+  const fronts = panFronts(spatial, options.preset === 'direct');
 
   const channels: string[] = [
     `FL=${fronts.fl}`,
@@ -80,60 +113,134 @@ function surroundDecorrelation(invert: boolean): string {
   return `pan=stereo|c0=${formatStereo(pair.left)}|c1=${formatStereo(pair.right)}`;
 }
 
-function surroundTone(spatial: ReturnType<typeof pickSpatial>): string {
+function surroundTone(
+  spatial: ReturnType<typeof pickSpatial>,
+  style: EngineBranchStyle
+): string {
+  if (style.skipTone) return '';
   const hpf = Math.round(spatial.surroundHpfHz);
   const lpf = Math.round(spatial.surroundLpfHz);
+  const userEcho = surroundEchoFilter(spatial);
   return chain([
     hpf > 0 ? `highpass=f=${hpf}` : null,
     lpf > 0 ? `lowpass=f=${lpf}` : null,
-    surroundEchoFilter(spatial),
+    style.surroundPhaser
+      ? 'aphaser=in_gain=0.4:out_gain=0.74:delay=3:decay=0.4:speed=0.5:type=t'
+      : null,
+    userEcho ?? style.hallEcho,
   ]);
 }
 
-function cinematicGraph(layout: LayoutId, options: ProcessingOptions): string {
+function centerCompressor(): string {
+  return 'acompressor=threshold=0.125:ratio=2:attack=20:release=250:makeup=1.5';
+}
+
+function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
   const spatial = pickSpatial(options);
+  const style = engineBranchStyle(options.preset) ?? engineBranchStyle('cinematic')!;
   const isFullSurround = layout === '7.1';
-  const frontHpf = Math.round(spatial.frontHpfHz);
+  const frontHpf = style.copyFrontsToSurrounds ? 0 : Math.round(spatial.frontHpfHz);
+  const centerLevel = spatial.centerLevel * style.centerMul;
+  const lfeLevel = spatial.lfeLevel * style.lfeMul;
+  const rearLevel = spatial.rearLevel * style.surroundMul;
+  const sideLevel = spatial.sideLevel * style.surroundMul;
+  const lfeHz =
+    style.lfeCapHz == null
+      ? spatial.lfeCrossoverHz
+      : Math.min(spatial.lfeCrossoverHz, style.lfeCapHz);
+  const lfeSlope = style.lfeSlope ?? spatial.lfeSlope;
+  const frontSpatial = {
+    ...spatial,
+    frontWidth: Math.min(1, spatial.frontWidth + style.frontWidthBoost),
+    centerExtract: spatial.centerExtract * style.centerExtractMul,
+  };
 
   const head = ['aformat=channel_layouts=stereo'];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) head.push(loudnorm);
 
   const front = chain([
-    frontPanFilter(spatial),
+    frontPanFilter(frontSpatial),
     frontHpf > 0 ? `highpass=f=${frontHpf}` : null,
+    style.haasMs > 0 ? `adelay=0|${Math.round(style.haasMs)}` : null,
   ]);
-  const surround = chain([
-    surroundDecorrelation(spatial.surroundPhaseInvert),
-    surroundTone(spatial),
+
+  const surround = style.copyFrontsToSurrounds
+    ? ''
+    : chain([
+        surroundDecorrelation(spatial.surroundPhaseInvert),
+        surroundTone(spatial, style),
+      ]);
+
+  const center = chain([
+    `pan=mono|c0=${formatStereo(midGains(centerLevel))}`,
+    style.compressCenter ? centerCompressor() : null,
   ]);
+
+  const lfe = `pan=mono|c0=${formatStereo(midGains(lfeLevel))},${lfeLowpassChain(lfeHz, lfeSlope)}`;
+
+  if (style.copyFrontsToSurrounds) {
+    const frontSplits = isFullSurround ? 3 : 2;
+    const steps = [
+      `[0:a]${head.join(',')}[src]`,
+      `[src]asplit=3[fr][ce][lf]`,
+      `[fr]${front}[frontsrc]`,
+      `[frontsrc]asplit=${frontSplits}[front][back]${isFullSurround ? '[side]' : ''}`,
+      `[ce]${center}[center]`,
+      `[lf]${lfe}[lfe]`,
+    ];
+
+    if (isFullSurround) {
+      steps.push(
+        `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
+          `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
+      );
+    } else {
+      steps.push(
+        `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
+          `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
+      );
+    }
+
+    return steps.join(';');
+  }
 
   const steps = [
     `[0:a]${head.join(',')}[src]`,
     `[src]asplit=4[fr][ce][lf][su]`,
     `[fr]${front}[front]`,
-    `[ce]pan=mono|c0=${formatStereo(midGains(spatial.centerLevel))}[center]`,
-    `[lf]pan=mono|c0=${formatStereo(midGains(spatial.lfeLevel))},${lfeLowpassChain(spatial.lfeCrossoverHz, spatial.lfeSlope)}[lfe]`,
+    `[ce]${center}[center]`,
+    `[lf]${lfe}[lfe]`,
     `[su]${surround}[surround]`,
   ];
+
+  const rearDelay = style.skipDelay ? 0 : spatial.rearDelayMs;
+  const sideDelay = style.skipDelay ? 0 : spatial.sideDelayMs;
 
   if (isFullSurround) {
     steps.push(
       `[surround]asplit=2[surb][surs]`,
-      `[surb]${chain([volumeFilter(spatial.rearLevel), delayFilter(spatial.rearDelayMs)])}[back]`,
-      `[surs]${chain([volumeFilter(spatial.sideLevel), delayFilter(spatial.sideDelayMs)])}[side]`,
+      `[surb]${chain([volumeFilter(rearLevel), delayFilter(rearDelay)])}[back]`,
+      `[surs]${chain([volumeFilter(sideLevel), delayFilter(sideDelay)])}[side]`,
       `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
     );
   } else {
     steps.push(
-      `[surround]${chain([volumeFilter(spatial.rearLevel), delayFilter(spatial.rearDelayMs)])}[back]`,
+      `[surround]${chain([volumeFilter(rearLevel), delayFilter(rearDelay)])}[back]`,
       `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
     );
   }
 
   return steps.join(';');
+}
+
+function passthroughGraph(options: ProcessingOptions): string {
+  const parts = [`aformat=channel_layouts=${LAYOUTS[options.layout].ffmpegLayout}`];
+  const loudnorm = loudnormFilter(options);
+  if (loudnorm) parts.push(loudnorm);
+  return parts.join(',');
 }
 
 export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
@@ -145,12 +252,18 @@ export function buildFilterGraph(options: ProcessingOptions): FilterGraph {
     return { kind: 'af', value: chain.join(',') };
   }
 
-  if (options.preset === 'cinematic') {
+  const kind = engineGraphKind(options.preset);
+
+  if (kind === 'branched') {
     return {
       kind: 'filter_complex',
-      value: cinematicGraph(options.layout, options),
+      value: branchedGraph(options.layout, options),
       outLabel: OUT_LABEL,
     };
+  }
+
+  if (kind === 'passthrough') {
+    return { kind: 'af', value: passthroughGraph(options) };
   }
 
   const chain = ['aformat=channel_layouts=stereo'];
@@ -216,7 +329,9 @@ export function buildFFmpegArgs(
  * build of FFmpeg lacks the `join`/`asplit` filters.
  */
 export function simplifyOptions(options: ProcessingOptions): ProcessingOptions {
-  return options.preset === 'cinematic' ? { ...options, preset: 'matrix' } : options;
+  return engineGraphKind(options.preset) === 'branched'
+    ? { ...options, preset: 'matrix' }
+    : options;
 }
 
 const CLOCK_PATTERN = /(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;

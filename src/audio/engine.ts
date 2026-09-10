@@ -49,7 +49,7 @@ export interface RunResult {
   filename: string;
   mimeType: string;
   elapsedMs: number;
-  /** Set when the cinematic graph was unavailable and the matrix fallback ran. */
+  /** Set when a branched graph was unavailable and the matrix fallback ran. */
   fellBackToMatrix: boolean;
 }
 

@@ -149,26 +149,90 @@ export const UPMIX_PRESETS: Record<UpmixPresetId, UpmixPresetSpec> = {
     id: 'direct',
     label: 'Direct copy',
     description:
-      'Copies the front pair into every surround channel. Loud and wide, but fully correlated.',
+      'This engine uses a front-pair copy into every surround. Loud and wide, but fully correlated, with a silent LFE.',
     usesAdvancedControls: false,
   },
   matrix: {
     id: 'matrix',
     label: 'Matrix decode',
     description:
-      'Shared mix-desk levels, width, extract and polarity in a single pan matrix. Delay, crossovers and echo stay on Cinematic.',
+      'This engine uses a single pan matrix for width, extract, levels and polarity. Delay, crossovers and echo stay on branched graphs.',
     usesAdvancedControls: true,
   },
   cinematic: {
     id: 'cinematic',
     label: 'Cinematic',
     description:
-      'The full mix desk: matrix decode plus independent delays, crossovers, front high-pass, LFE slope and surround echo.',
+      'This engine uses the full mix desk: independent delays, crossovers, front high-pass, LFE slope and surround echo.',
+    usesAdvancedControls: true,
+  },
+  dialogue: {
+    id: 'dialogue',
+    label: 'Dialogue / Night',
+    description:
+      'This engine uses a hotter centre, ducked surrounds, a stronger LFE low-pass and light compression on FC.',
+    usesAdvancedControls: true,
+  },
+  music: {
+    id: 'music',
+    label: 'Music / Concert',
+    description:
+      'This engine uses a weaker centre, wider fronts, hall echo on the surrounds and little LFE.',
+    usesAdvancedControls: true,
+  },
+  ambient: {
+    id: 'ambient',
+    label: 'Decorrelated ambient',
+    description:
+      'This engine uses a small L/R Haas delay plus mild phasing and echo so the surrounds do not collapse in a room.',
+    usesAdvancedControls: true,
+  },
+  bassDirect: {
+    id: 'bassDirect',
+    label: 'Bass-managed Direct',
+    description:
+      'This engine uses a Direct front-pair copy but writes a real LFE through the crossover instead of silence.',
+    usesAdvancedControls: true,
+  },
+  itu: {
+    id: 'itu',
+    label: 'Downmix-safe',
+    description:
+      'This engine uses in-phase coefficients that fold back to stereo without combing. No delays or polarity tricks.',
+    usesAdvancedControls: true,
+  },
+  passthrough: {
+    id: 'passthrough',
+    label: 'Passthrough remix',
+    description:
+      'This engine uses the source surround field as-is: it skips the stereo fold when the input is already 5.1 or 7.1.',
+    usesAdvancedControls: false,
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom',
+    description:
+      'This engine uses the cinematic graph with every spatial control unlocked for a user-owned mix.',
     usesAdvancedControls: true,
   },
 };
 
-export const UPMIX_PRESET_ORDER: UpmixPresetId[] = ['direct', 'matrix', 'cinematic'];
+export const UPMIX_PRESET_ORDER: UpmixPresetId[] = [
+  'direct',
+  'matrix',
+  'cinematic',
+  'dialogue',
+  'music',
+  'ambient',
+  'bassDirect',
+  'itu',
+  'passthrough',
+  'custom',
+];
+
+export function isUpmixPresetId(value: unknown): value is UpmixPresetId {
+  return typeof value === 'string' && value in UPMIX_PRESETS;
+}
 
 export const PREVIEW_LENGTHS = [0, 15, 30, 60] as const;
 

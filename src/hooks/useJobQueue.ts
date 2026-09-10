@@ -223,7 +223,7 @@ export function useJobQueue({
         status: 'complete',
         progress: 100,
         message: result.fellBackToMatrix
-          ? 'Complete (cinematic graph unsupported, matrix used)'
+          ? 'Complete (advanced graph unsupported, matrix used)'
           : 'Complete',
         result: jobResult,
       });

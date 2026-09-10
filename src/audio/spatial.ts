@@ -292,7 +292,7 @@ export const SPATIAL_SNAPSHOT_ORDER: SpatialSnapshotId[] = [
   'club',
 ];
 
-/** Knobs the linear `pan` matrix can honour. Delay / crossovers / echo need cinematic. */
+/** Knobs the linear `pan` matrix can honour. Delay / crossovers / echo need a branched graph. */
 export const MATRIX_SPATIAL_KEYS: SpatialKey[] = [
   'centerLevel',
   'surroundLevel',
@@ -304,14 +304,45 @@ export const MATRIX_SPATIAL_KEYS: SpatialKey[] = [
   'surroundPhaseInvert',
 ];
 
+/** In-phase downmix-safe pan. Polarity invert would comb on a later stereo fold. */
+export const ITU_SPATIAL_KEYS: SpatialKey[] = [
+  'centerLevel',
+  'surroundLevel',
+  'rearLevel',
+  'sideLevel',
+  'lfeLevel',
+  'frontWidth',
+  'centerExtract',
+];
+
 export const DIRECT_SPATIAL_KEYS: SpatialKey[] = ['centerLevel', 'lfeLevel'];
+
+export const BASS_DIRECT_SPATIAL_KEYS: SpatialKey[] = [
+  'centerLevel',
+  'lfeLevel',
+  'lfeCrossoverHz',
+  'lfeSlope',
+];
 
 export const CINEMATIC_SPATIAL_KEYS: SpatialKey[] = [...SPATIAL_KEYS];
 
+export const PASSTHROUGH_SPATIAL_KEYS: SpatialKey[] = [];
+
+const ENGINE_SPATIAL_KEYS: Record<UpmixPresetId, readonly SpatialKey[]> = {
+  direct: DIRECT_SPATIAL_KEYS,
+  matrix: MATRIX_SPATIAL_KEYS,
+  cinematic: CINEMATIC_SPATIAL_KEYS,
+  dialogue: CINEMATIC_SPATIAL_KEYS,
+  music: CINEMATIC_SPATIAL_KEYS,
+  ambient: CINEMATIC_SPATIAL_KEYS,
+  bassDirect: BASS_DIRECT_SPATIAL_KEYS,
+  itu: ITU_SPATIAL_KEYS,
+  passthrough: PASSTHROUGH_SPATIAL_KEYS,
+  custom: CINEMATIC_SPATIAL_KEYS,
+};
+
 export function engineSpatialKeys(preset: UpmixPresetId): readonly SpatialKey[] {
-  if (preset === 'direct') return DIRECT_SPATIAL_KEYS;
-  if (preset === 'matrix') return MATRIX_SPATIAL_KEYS;
-  return CINEMATIC_SPATIAL_KEYS;
+  return ENGINE_SPATIAL_KEYS[preset];
 }
 
 export function spatialControlEnabled(
@@ -324,15 +355,119 @@ export function spatialControlEnabled(
   return engineSpatialKeys(preset).includes(key);
 }
 
+const ENGINE_HINTS: Record<UpmixPresetId, string> = {
+  direct:
+    'Direct copy only uses centre and LFE levels. Surrounds are duplicates of the fronts; LFE stays silent.',
+  matrix:
+    'Matrix honours width, extract, levels and polarity in the pan chain. Delay, crossovers and echo need a branched engine.',
+  cinematic:
+    'Cinematic applies delay, crossovers, front high-pass, LFE slope and surround echo on top of the shared mix desk.',
+  dialogue:
+    'Dialogue / Night boosts the centre, ducks the surrounds, caps the LFE low-pass and compresses FC. Mix-desk knobs still apply.',
+  music:
+    'Music / Concert weakens the centre, keeps the fronts wide, adds hall echo on the surrounds and keeps LFE quiet.',
+  ambient:
+    'Decorrelated ambient adds a 10 ms Haas delay on the fronts plus mild phasing and echo on the surrounds.',
+  bassDirect:
+    'Bass-managed Direct copies the fronts into the surrounds like Direct, but the LFE is the mid signal through the crossover.',
+  itu: 'Downmix-safe uses in-phase surrounds so a later stereo fold does not comb. Delay, echo and polarity stay off.',
+  passthrough:
+    'Passthrough remix skips the stereo fold and lets FFmpeg remap the source layout to the target. Mix-desk knobs do not apply.',
+  custom:
+    'Custom is the cinematic graph with every spatial control unlocked — the mix is yours.',
+};
+
 export function engineHint(preset: UpmixPresetId): string {
-  if (preset === 'direct') {
-    return 'Direct copy only uses centre and LFE levels. Surrounds are duplicates of the fronts.';
-  }
-  if (preset === 'matrix') {
-    return 'Matrix honours width, extract, levels and polarity in the pan chain. Delay, crossovers and echo need the Cinematic graph.';
-  }
-  return 'Cinematic applies delay, crossovers, front high-pass, LFE slope and surround echo on top of the shared mix desk.';
+  return ENGINE_HINTS[preset];
 }
+
+/** How a branched (`filter_complex`) engine colours the shared mix desk. */
+export interface EngineBranchStyle {
+  centerMul: number;
+  surroundMul: number;
+  lfeMul: number;
+  /** Caps the LFE corner; `null` uses the desk value. */
+  lfeCapHz: number | null;
+  /** Overrides LFE slope; `null` uses the desk value. */
+  lfeSlope: LfeSlope | null;
+  compressCenter: boolean;
+  /** Haas delay in ms applied to FR only. 0 disables. */
+  haasMs: number;
+  surroundPhaser: boolean;
+  /** Forced surround `aecho` when the desk echo is off. */
+  hallEcho: string | null;
+  copyFrontsToSurrounds: boolean;
+  skipDelay: boolean;
+  skipTone: boolean;
+  frontWidthBoost: number;
+  centerExtractMul: number;
+}
+
+const CINEMATIC_STYLE: EngineBranchStyle = {
+  centerMul: 1,
+  surroundMul: 1,
+  lfeMul: 1,
+  lfeCapHz: null,
+  lfeSlope: null,
+  compressCenter: false,
+  haasMs: 0,
+  surroundPhaser: false,
+  hallEcho: null,
+  copyFrontsToSurrounds: false,
+  skipDelay: false,
+  skipTone: false,
+  frontWidthBoost: 0,
+  centerExtractMul: 1,
+};
+
+const BRANCH_STYLES: Partial<Record<UpmixPresetId, EngineBranchStyle>> = {
+  cinematic: CINEMATIC_STYLE,
+  custom: CINEMATIC_STYLE,
+  dialogue: {
+    ...CINEMATIC_STYLE,
+    centerMul: 1.25,
+    surroundMul: 0.45,
+    lfeCapHz: 80,
+    lfeSlope: 24,
+    compressCenter: true,
+  },
+  music: {
+    ...CINEMATIC_STYLE,
+    centerMul: 0.65,
+    surroundMul: 1.1,
+    lfeMul: 0.15,
+    hallEcho: 'aecho=0.8:0.7:70:0.35',
+    frontWidthBoost: 0.15,
+    centerExtractMul: 0.4,
+  },
+  ambient: {
+    ...CINEMATIC_STYLE,
+    haasMs: 10,
+    surroundPhaser: true,
+    hallEcho: 'aecho=0.8:0.45:35:0.3',
+  },
+  bassDirect: {
+    ...CINEMATIC_STYLE,
+    copyFrontsToSurrounds: true,
+    skipDelay: true,
+    skipTone: true,
+  },
+};
+
+export function engineBranchStyle(preset: UpmixPresetId): EngineBranchStyle | null {
+  return BRANCH_STYLES[preset] ?? null;
+}
+
+export type EngineGraphKind = 'pan' | 'passthrough' | 'branched';
+
+export function engineGraphKind(preset: UpmixPresetId): EngineGraphKind {
+  if (preset === 'passthrough') return 'passthrough';
+  if (preset === 'direct' || preset === 'matrix' || preset === 'itu') return 'pan';
+  return 'branched';
+}
+
+/** √2/2 — in-phase downmix coefficient so a later stereo fold does not comb. */
+export const ITU_DOWNMIX = Math.SQRT1_2;
 
 export function pickSpatial(options: ProcessingOptions): SpatialSettings {
   const picked = { ...BASE_SPATIAL };
