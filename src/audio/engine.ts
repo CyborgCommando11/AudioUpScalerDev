@@ -31,6 +31,19 @@ function toError(value: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
+/** Ordinary non-zero exits must not reload the core; a WASM trap must. */
+export function isWasmTrap(error: unknown): boolean {
+  if (error instanceof WebAssembly.RuntimeError) return true;
+  if (error instanceof Error && error.name === 'RuntimeError') return true;
+  const message = toError(error, '').message.toLowerCase();
+  return (
+    message.includes('unreachable') ||
+    message.includes('wasm') ||
+    message.includes('runtimeerror') ||
+    message.includes('out of bounds')
+  );
+}
+
 export type EngineState = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface EngineInfo {
@@ -93,6 +106,17 @@ class AudioEngine {
   private cancelled = false;
   private running = false;
   private probing = false;
+  private runTickets = 0;
+  private opChain: Promise<void> = Promise.resolve();
+
+  private enqueueOp<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(work, work);
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
 
   subscribe(listener: (info: EngineInfo) => void): () => void {
     this.listeners.add(listener);
@@ -193,13 +217,15 @@ class AudioEngine {
 
   /**
    * Cheap `ffmpeg -i` metadata read. Ordinary non-zero exit codes are expected
-   * (no output file) and must not reload the core. Skips itself while a render
-   * is running so it cannot interleave `exec` with an encode.
+   * (no output file) and must not reload the core. Serialized with `run` /
+   * `exportStems` so overlapping `exec` cannot poison the wasm instance.
    */
   async probe(file: File): Promise<SourceProbe | null> {
-    if (this.running || this.probing) return null;
     if (this.info.state !== 'ready' && !this.ffmpeg && !this.loadPromise) return null;
+    return this.enqueueOp(() => this.probeLocked(file));
+  }
 
+  private async probeLocked(file: File): Promise<SourceProbe | null> {
     let ffmpeg: FFmpeg;
     try {
       ffmpeg = await this.load();
@@ -207,7 +233,6 @@ class AudioEngine {
       return null;
     }
 
-    if (this.running) return null;
     this.probing = true;
 
     const inputName = `probe_${Date.now()}${extensionOf(file.name)}`;
@@ -223,7 +248,11 @@ class AudioEngine {
 
       try {
         await ffmpeg.exec(['-hide_banner', '-i', inputName]);
-      } catch {
+      } catch (error) {
+        if (isWasmTrap(error)) {
+          this.dispose();
+          return null;
+        }
         // `-i` with no output exits non-zero; the banner is still in the logs.
       }
 
@@ -237,7 +266,8 @@ class AudioEngine {
 
       if (durationSeconds == null && stream == null) return null;
       return { durationSeconds, stream };
-    } catch {
+    } catch (error) {
+      if (isWasmTrap(error)) this.dispose();
       return null;
     } finally {
       this.activeLogHandler = previous;
@@ -257,7 +287,7 @@ class AudioEngine {
   }
 
   cancel(): void {
-    if (!this.running) return;
+    if (!this.running && this.runTickets === 0) return;
     this.cancelled = true;
     this.dispose();
   }
@@ -265,16 +295,28 @@ class AudioEngine {
   async run(
     file: File,
     options: ProcessingOptions,
+    maps: RunOptions = {}
+  ): Promise<RunResult> {
+    this.cancelled = false;
+    this.runTickets += 1;
+    try {
+      return await this.enqueueOp(() => this.runLocked(file, options, maps));
+    } finally {
+      this.runTickets -= 1;
+    }
+  }
+
+  private async runLocked(
+    file: File,
+    options: ProcessingOptions,
     { durationSeconds, copyCover, onProgress, onLog }: RunOptions = {}
   ): Promise<RunResult> {
-    while (this.probing) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    if (this.cancelled) throw new CancelledError();
 
     const ffmpeg = await this.load();
+    if (this.cancelled) throw new CancelledError();
     const startedAt = performance.now();
 
-    this.cancelled = false;
     this.running = true;
 
     const inputName = `input_${Date.now()}${extensionOf(file.name)}`;
@@ -340,12 +382,14 @@ class AudioEngine {
       if (this.cancelled) throw new CancelledError();
       if (error instanceof EncodeError) throw error;
 
-      // A WebAssembly trap leaves the core unusable, so drop it and let the
-      // next render start from a freshly loaded instance.
-      this.dispose();
-      throw new Error(
-        `${toError(error, 'FFmpeg crashed while rendering this file').message}. The engine has been reloaded.`
-      );
+      if (isWasmTrap(error)) {
+        this.dispose();
+        throw new Error(
+          `${toError(error, 'FFmpeg crashed while rendering this file').message}. The engine has been reloaded.`
+        );
+      }
+
+      throw toError(error, 'FFmpeg crashed while rendering this file');
     } finally {
       this.running = false;
       this.activeLogHandler = null;
@@ -366,15 +410,25 @@ class AudioEngine {
     filename: string,
     layout: LayoutId
   ): Promise<StemExport[]> {
-    while (this.running || this.probing) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    return this.enqueueOp(() => this.exportStemsLocked(data, filename, layout));
+  }
 
+  private async exportStemsLocked(
+    data: Uint8Array,
+    filename: string,
+    layout: LayoutId
+  ): Promise<StemExport[]> {
     const stems = stemSpecs(filename, layout);
     const ffmpeg = await this.load();
     this.running = true;
 
     const inputName = `stems_in_${Date.now()}${extensionOf(filename)}`;
+    const cleanup = async () => {
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+      for (const stem of stems) {
+        await ffmpeg.deleteFile(stem.outputName).catch(() => undefined);
+      }
+    };
 
     try {
       await ffmpeg.writeFile(inputName, data);
@@ -398,11 +452,15 @@ class AudioEngine {
       await ffmpeg.deleteFile(inputName).catch(() => undefined);
       return files;
     } catch (error) {
+      await cleanup();
       if (error instanceof EncodeError) throw error;
-      this.dispose();
-      throw new Error(
-        `${toError(error, 'FFmpeg crashed while exporting stems').message}. The engine has been reloaded.`
-      );
+      if (isWasmTrap(error)) {
+        this.dispose();
+        throw new Error(
+          `${toError(error, 'FFmpeg crashed while exporting stems').message}. The engine has been reloaded.`
+        );
+      }
+      throw toError(error, 'FFmpeg crashed while exporting stems');
     } finally {
       this.running = false;
     }
@@ -446,7 +504,7 @@ export function scheduleIdleWork(work: () => void, timeoutMs = 1500): () => void
     return () => globalThis.cancelIdleCallback(id);
   }
 
-  const id = globalThis.setTimeout(work, 0);
+  const id = globalThis.setTimeout(work, timeoutMs);
   return () => globalThis.clearTimeout(id);
 }
 
