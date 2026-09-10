@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
 import { CheckoutLineItem } from '../lib/payments/checkout';
 import { EntitlementClient } from '../lib/payments/client';
 import { ExportDecision } from '../lib/payments/entitlements';
+import { getCloudConnection, subscribeCloud } from '../lib/cloud/connection';
+import { getSupabase } from '../lib/supabase';
 
 export function useEntitlements() {
   const client = useMemo(() => new EntitlementClient(), []);
@@ -13,26 +14,49 @@ export function useEntitlements() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authConfigured, setAuthConfigured] = useState(() => Boolean(getSupabase()));
 
   useEffect(() => {
-    if (!supabase) return undefined;
+    let unsubscribeAuth: (() => void) | undefined;
 
-    const apply = (id: string | null, email: string | null) => {
-      clientRef.current.setSessionUser(id);
-      setUserId(id);
-      setUserEmail(email);
-      setRevision((value) => value + 1);
+    const attach = () => {
+      unsubscribeAuth?.();
+      unsubscribeAuth = undefined;
+      const supabase = getSupabase();
+      clientRef.current.setSupabase(supabase);
+      setAuthConfigured(Boolean(supabase));
+
+      if (!supabase) {
+        clientRef.current.setSessionUser(null);
+        setUserId(null);
+        setUserEmail(null);
+        setRevision((value) => value + 1);
+        return;
+      }
+
+      const apply = (id: string | null, email: string | null) => {
+        clientRef.current.setSessionUser(id);
+        setUserId(id);
+        setUserEmail(email);
+        setRevision((value) => value + 1);
+      };
+
+      void supabase.auth.getSession().then(({ data }) => {
+        apply(data.session?.user.id ?? null, data.session?.user.email ?? null);
+      });
+
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+        apply(session?.user.id ?? null, session?.user.email ?? null);
+      });
+      unsubscribeAuth = () => data.subscription.unsubscribe();
     };
 
-    void supabase.auth.getSession().then(({ data }) => {
-      apply(data.session?.user.id ?? null, data.session?.user.email ?? null);
-    });
-
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      apply(session?.user.id ?? null, session?.user.email ?? null);
-    });
-
-    return () => data.subscription.unsubscribe();
+    attach();
+    const unsubscribeCloud = subscribeCloud(() => attach());
+    return () => {
+      unsubscribeAuth?.();
+      unsubscribeCloud();
+    };
   }, []);
 
   const isEntitled = useCallback(
@@ -75,6 +99,7 @@ export function useEntitlements() {
   );
 
   const signIn = useCallback(async (email: string) => {
+    const supabase = getSupabase();
     if (!supabase) {
       setAuthNotice('Supabase is not configured.');
       return;
@@ -87,6 +112,7 @@ export function useEntitlements() {
   }, []);
 
   const signOut = useCallback(async () => {
+    const supabase = getSupabase();
     if (!supabase) return;
     await supabase.auth.signOut();
   }, []);
@@ -110,6 +136,7 @@ export function useEntitlements() {
     authNotice,
     isDevUnlockEnabled: client.isDevUnlockEnabled,
     isBackendConfigured: client.isBackendConfigured,
-    isAuthConfigured: Boolean(supabase),
+    isAuthConfigured: authConfigured,
+    cloudKind: getCloudConnection().kind,
   };
 }

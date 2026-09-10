@@ -29,6 +29,7 @@ import { SPATIAL_SNAPSHOTS } from '../audio/spatial';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
 import { effectiveJobOptions } from '../lib/settings';
 import { UserPreset } from '../lib/presets';
+import { CloudQuota, CloudSyncStatus } from '../lib/cloud/types';
 import { ChannelMeter } from './ChannelMeter';
 import { ComparePlayer } from './ComparePlayer';
 import { Waveform } from './Waveform';
@@ -52,6 +53,14 @@ interface JobCardProps {
   needsFullEncode?: boolean;
   onEncodeFull?: (job: Job) => void;
   availableEncoders?: string[] | null;
+  /** Fail closed: omit or true keeps Save to my cloud locked. */
+  cloudLocked?: boolean;
+  cloudStatus?: CloudSyncStatus;
+  cloudError?: string | null;
+  cloudQuota?: CloudQuota | null;
+  onSaveToCloud?: (job: Job) => void;
+  onDownloadAndCloud?: (job: Job) => void;
+  onDeleteFromCloud?: (job: Job) => void;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -150,6 +159,13 @@ export function JobCard({
   needsFullEncode = false,
   onEncodeFull,
   availableEncoders,
+  cloudLocked = true,
+  cloudStatus = 'unavailable',
+  cloudError = null,
+  cloudQuota = null,
+  onSaveToCloud,
+  onDownloadAndCloud,
+  onDeleteFromCloud,
 }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
@@ -412,17 +428,18 @@ export function JobCard({
                   Stems
                 </button>
               )}
-              <button
-                type="button"
-                disabled
-                title="Save to My Cloud is available after this file is paid (Slice G)."
-                className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
-              >
-                <Cloud className="h-4 w-4" />
-                Save to My Cloud
-              </button>
               {downloadLocked ? (
                 <>
+                  <button
+                    type="button"
+                    disabled
+                    title="Save to my cloud is locked until this file is paid. Preview files never upload."
+                    data-testid="cloud-locked"
+                    className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
+                  >
+                    <Lock className="h-4 w-4" />
+                    Save to my cloud
+                  </button>
                   <button
                     type="button"
                     disabled
@@ -431,7 +448,7 @@ export function JobCard({
                     className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-slate-500 disabled:cursor-not-allowed"
                   >
                     <Lock className="h-4 w-4" />
-                    Download
+                    Download locally
                   </button>
                   {onPay && (
                     <button
@@ -454,27 +471,92 @@ export function JobCard({
                   )}
                 </>
               ) : needsFullEncode && onEncodeFull ? (
-                <button
-                  type="button"
-                  onClick={() => onEncodeFull(job)}
-                  data-testid="encode-full"
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
-                >
-                  Encode full file
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    title="Preview files never upload. Encode the full file first."
+                    data-testid="cloud-preview-locked"
+                    className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
+                  >
+                    <Lock className="h-4 w-4" />
+                    Save to my cloud
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEncodeFull(job)}
+                    data-testid="encode-full"
+                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                  >
+                    Encode full file
+                  </button>
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => onDownload(job)}
-                  data-testid="download-ready"
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
-                >
-                  <Download className="h-4 w-4" />
-                  Download
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={cloudLocked || cloudStatus === 'uploading'}
+                    title={
+                      cloudLocked
+                        ? 'Save to my cloud is locked until this file is paid.'
+                        : 'Uploads the paid full render you chose to store. Never preview files.'
+                    }
+                    data-testid="save-to-cloud"
+                    onClick={() => onSaveToCloud?.(job)}
+                    className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {cloudStatus === 'uploading' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Cloud className="h-4 w-4" />
+                    )}
+                    {cloudStatus === 'synced' ? 'Saved to my cloud' : 'Save to my cloud'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDownload(job)}
+                    data-testid="download-ready"
+                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download locally
+                  </button>
+                  {onDownloadAndCloud && (
+                    <button
+                      type="button"
+                      disabled={cloudLocked || cloudStatus === 'uploading'}
+                      data-testid="download-and-cloud"
+                      onClick={() => onDownloadAndCloud(job)}
+                      className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200 disabled:opacity-40"
+                    >
+                      Both
+                    </button>
+                  )}
+                  {cloudStatus === 'synced' && onDeleteFromCloud && (
+                    <button
+                      type="button"
+                      data-testid="delete-from-cloud"
+                      onClick={() => onDeleteFromCloud(job)}
+                      className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-400 hover:border-rose-400/40 hover:text-rose-200"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Delete from cloud
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
+          {!downloadLocked && !needsFullEncode && (
+            <p className="text-[11px] text-slate-500" data-testid="cloud-sync-status">
+              {cloudStatus === 'uploading' && 'Uploading the paid render you chose to store…'}
+              {cloudStatus === 'synced' && 'In my cloud. History metadata sync is separate from this audio.'}
+              {cloudStatus === 'error' && (cloudError || 'Cloud save failed. Local download still works.')}
+              {cloudStatus === 'unavailable' && 'Connect My Cloud to store this paid render. Local download still works.'}
+              {cloudStatus === 'idle' && 'Not uploaded. Opt-in after this file’s purchase — never preview files.'}
+              {cloudQuota && ` · ${formatBytes(cloudQuota.usedBytes)} / ${formatBytes(cloudQuota.limitBytes)}`}
+            </p>
+          )}
         </div>
       )}
 

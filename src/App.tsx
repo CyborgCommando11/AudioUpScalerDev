@@ -13,11 +13,15 @@ import {
 import { DropZone } from './components/DropZone';
 import { LibraryFolder } from './components/LibraryFolder';
 import { EngineBadge } from './components/EngineBadge';
+import { CloudWizard } from './components/CloudWizard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useJobQueue } from './hooks/useJobQueue';
+import { useCloudLibrary } from './hooks/useCloudLibrary';
 import { useEntitlements } from './hooks/useEntitlements';
+import { cloudDenyMessage } from './lib/cloud/gates';
+import { getSupabase } from './lib/supabase';
 import { audioEngine, EngineInfo, warmEngineWhenIdle } from './audio/engine';
 import {
   autoRepairOptions,
@@ -92,10 +96,16 @@ function App() {
 
   const [authEmail, setAuthEmail] = useState('');
   const entitlements = useEntitlements();
+  const cloud = useCloudLibrary();
 
+  const historyClient = cloud.kind === 'hosted' || cloud.kind === 'byo' ? getSupabase() : null;
   const historyStore = useMemo(
-    () => createHistoryStore((reason) => setNotice(`Cloud history unavailable: ${reason}`)),
-    []
+    () =>
+      createHistoryStore(
+        (reason) => setNotice(`Cloud history unavailable: ${reason}`),
+        historyClient
+      ),
+    [historyClient]
   );
   const renderStore = useMemo(() => new RenderStore(), []);
 
@@ -261,21 +271,91 @@ function App() {
   }, [entitlements, paidCompleted]);
 
   const downloadPaidJob = useCallback(
-    async (job: Job) => {
-      if (!job.result) return;
+    async (job: Job): Promise<boolean> => {
+      if (!job.result) return false;
       const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
       if (!decision.allowed) {
         setNotice('Download stays locked until this file is paid.');
-        return;
+        return false;
       }
       if (jobNeedsFullEncode(job, true)) {
         setNotice('This file is paid. Encode the full length, then download.');
         queue.retry(job.id);
-        return;
+        return false;
       }
       download(job.result.blob, job.result.filename);
+      return true;
     },
     [entitlements, queue]
+  );
+
+  const savePaidJobToCloud = useCallback(
+    async (job: Job): Promise<boolean> => {
+      if (!job.result) return false;
+      if (jobNeedsFullEncode(job, isJobEntitled(job))) {
+        setNotice('Preview files never upload. Encode the full file after purchase, then save.');
+        return false;
+      }
+      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+      if (!decision.allowed) {
+        setNotice('Save to my cloud stays locked until this file is paid.');
+        return false;
+      }
+      if (!cloud.configured) {
+        setNotice('Connect My Cloud to store this paid render. Local download still works.');
+        return false;
+      }
+      if (cloud.kind !== 'local' && !cloud.signedIn) {
+        setNotice('Sign in to save this paid render to your cloud. Local download still works.');
+        return false;
+      }
+      try {
+        const result = await cloud.upload({
+          queueUseId: job.queueUseId,
+          fileIdentity: job.fileIdentity ?? '',
+          filename: job.result.filename,
+          data: await job.result.blob.arrayBuffer(),
+          mimeType: job.result.blob.type || 'application/octet-stream',
+          codec: job.options.codec,
+          layout: job.options.layout,
+          sampleRate: job.options.sampleRate,
+          previewSeconds: job.options.previewSeconds,
+          entitled: true,
+        });
+        if (!result.ok) {
+          setNotice(`${cloudDenyMessage(result.reason ?? 'failed')} Local download still works.`);
+          return false;
+        }
+        return true;
+      } catch (error) {
+        setNotice(
+          `Cloud save failed. Local download still works. ${
+            error instanceof Error ? error.message : ''
+          }`
+        );
+        return false;
+      }
+    },
+    [cloud, entitlements, isJobEntitled]
+  );
+
+  const downloadAndSaveToCloud = useCallback(
+    async (job: Job) => {
+      const downloaded = await downloadPaidJob(job);
+      if (!downloaded) return;
+      await savePaidJobToCloud(job);
+    },
+    [downloadPaidJob, savePaidJobToCloud]
+  );
+
+  const deleteFromCloud = useCallback(
+    async (job: Job) => {
+      const result = await cloud.remove(job.queueUseId);
+      if (!result.ok) {
+        setNotice(result.reason ?? 'Could not delete that render from the cloud.');
+      }
+    },
+    [cloud]
   );
 
   const payForJobs = useCallback(
@@ -390,9 +470,10 @@ function App() {
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
                 Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
-                your browser. Nothing is uploaded anywhere. Preview a track for free; each full
-                download is a separate payment for that file. Recipes, share URLs, folder export and a
-                remembered music library stay on this device.
+                your browser. Preview a track for free; each full download is a separate payment
+                for that file. After that file&apos;s purchase you may optionally save the paid
+                render to your cloud — never preview files, never to Stripe. Recipes, share URLs,
+                folder export and a remembered music library stay on this device.
               </p>
             </div>
           </div>
@@ -592,6 +673,12 @@ function App() {
                     onDevUnlock={unlockDevJob}
                     devUnlockEnabled={entitlements.isDevUnlockEnabled}
                     onDownload={(target) => void downloadPaidJob(target)}
+                    cloudLocked={!isJobEntitled(job)}
+                    cloudStatus={cloud.statusFor(job.queueUseId)}
+                    cloudQuota={cloud.configured ? cloud.quota : null}
+                    onSaveToCloud={(target) => void savePaidJobToCloud(target)}
+                    onDownloadAndCloud={(target) => void downloadAndSaveToCloud(target)}
+                    onDeleteFromCloud={(target) => void deleteFromCloud(target)}
                   />
                 ))}
               </div>
@@ -616,7 +703,22 @@ function App() {
             />
           </div>
 
-          <aside className="lg:sticky lg:top-8 lg:h-fit">
+          <aside className="space-y-6 lg:sticky lg:top-8 lg:h-fit">
+            <CloudWizard
+              kind={cloud.kind}
+              hostedAvailable={cloud.hostedAvailable}
+              signedIn={cloud.signedIn}
+              userEmail={entitlements.userEmail}
+              quota={cloud.quota}
+              connectError={cloud.connectError}
+              authNotice={entitlements.authNotice}
+              onSaveByo={cloud.saveByo}
+              onUseLocal={cloud.useLocal}
+              onUseHosted={cloud.useHosted}
+              onDisconnect={cloud.disconnect}
+              onSignIn={(email) => void entitlements.signIn(email)}
+              onSignOut={() => void entitlements.signOut()}
+            />
             <section className="panel p-6">
               <h2 className="mb-6 text-lg font-semibold text-slate-100">Render settings</h2>
               <SettingsPanel
@@ -646,8 +748,9 @@ function App() {
 
         <footer className="mt-12 border-t border-white/5 pt-6 text-center text-xs text-slate-600">
           <p>
-            Powered by FFmpeg compiled to WebAssembly. Audio never leaves your device and is never
-            sent to Stripe. Preview is free; each full download is a separate per-file payment.
+            Powered by FFmpeg compiled to WebAssembly. Preview stays on this device. Audio is
+            never sent to Stripe. After a per-file purchase you may opt in to store that paid
+            render in your cloud. Preview files never upload.
           </p>
         </footer>
       </div>
