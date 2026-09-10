@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Job, JobStatus } from '../types/audio';
 import { CODECS, formatSampleRate, LAYOUTS } from '../audio/codecs';
+import { SPATIAL_SNAPSHOTS } from '../audio/spatial';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
 import { ChannelMeter } from './ChannelMeter';
 import { ComparePlayer } from './ComparePlayer';
@@ -24,6 +25,7 @@ interface JobCardProps {
   onRemove: (id: string) => void;
   onDownload: (job: Job) => void;
   onRetry: (id: string) => void;
+  compareJob?: Job;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -99,7 +101,12 @@ function ConversionSummary({ job }: { job: Job }) {
   );
 }
 
-export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
+function snapshotLabel(job: Job, fallback: string): string {
+  const id = job.options.spatialSnapshotId;
+  return id ? SPATIAL_SNAPSHOTS[id].label : fallback;
+}
+
+export function JobCard({ job, onRemove, onDownload, onRetry, compareJob }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
   useEffect(() => () => URL.revokeObjectURL(originalUrl), [originalUrl]);
@@ -234,6 +241,10 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
             processedUrl={job.result.url}
             originalPeaks={job.analysis?.peaks ?? []}
             processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+            processedLabel={snapshotLabel(job, 'Processed')}
+            alternateUrl={compareJob?.result?.url}
+            alternatePeaks={compareJob?.result?.peaks ?? []}
+            alternateLabel={compareJob ? snapshotLabel(compareJob, 'Other render') : undefined}
           />
 
           <ChannelMeter

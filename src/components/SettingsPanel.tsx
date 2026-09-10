@@ -1,15 +1,24 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
+  Download,
   Gauge,
   Info,
   Layers,
   Settings2,
   Sparkles,
+  Upload,
   Wand2,
 } from 'lucide-react';
 import { LayoutId, ProcessingOptions } from '../types/audio';
+import {
+  exportSpatialJson,
+  parseSpatialJson,
+  snapshotPatch,
+  SPATIAL_SNAPSHOT_ORDER,
+  SPATIAL_SNAPSHOTS,
+} from '../audio/spatial';
 import {
   CODEC_ORDER,
   CODECS,
@@ -130,10 +139,14 @@ export function SettingsPanel({
   totalDurationSeconds = 0,
 }: SettingsPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
 
   const codec = CODECS[options.codec];
   const issues = validateOptions(options, availableEncoders);
   const patch = onChange;
+  const spatial = (next: Partial<ProcessingOptions>) =>
+    patch({ ...next, spatialSnapshotId: null });
 
   const sampleRates = codec.sampleRates ?? [...SAMPLE_RATES];
   const showUpmixControls = options.layout !== 'stereo';
@@ -401,69 +414,273 @@ export function SettingsPanel({
           </button>
 
           {showAdvanced && (
-            <div className="mt-4 grid animate-fade-up gap-5 rounded-xl border border-white/10 bg-black/20 p-4 sm:grid-cols-2">
-              <Slider
-                label="Centre level"
-                value={options.centerLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                hint="Gain applied to the mid signal routed to the centre speaker."
-                onChange={(centerLevel) => patch({ centerLevel })}
-              />
-              <Slider
-                label="Surround level"
-                value={options.surroundLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                hint="Gain applied to the stereo difference signal feeding the rears."
-                onChange={(surroundLevel) => patch({ surroundLevel })}
-              />
-              <Slider
-                label="LFE level"
-                value={options.lfeLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                onChange={(lfeLevel) => patch({ lfeLevel })}
-              />
-              <Slider
-                label="LFE crossover"
-                value={options.lfeCrossoverHz}
-                min={40}
-                max={250}
-                step={5}
-                suffix=" Hz"
-                disabled={disabled || !advancedActive}
-                hint={
-                  advancedActive
-                    ? 'Low-pass corner for the LFE channel and high-pass corner for the surrounds.'
-                    : 'Available with the Cinematic preset.'
-                }
-                onChange={(lfeCrossoverHz) => patch({ lfeCrossoverHz })}
-              />
-              <Slider
-                label="Surround delay"
-                value={options.surroundDelayMs}
-                min={0}
-                max={45}
-                step={1}
-                suffix=" ms"
-                disabled={disabled || !advancedActive}
-                hint={
-                  advancedActive
-                    ? 'Rear delay, with the side pair set to half this value for depth.'
-                    : 'Available with the Cinematic preset.'
-                }
-                onChange={(surroundDelayMs) => patch({ surroundDelayMs })}
-              />
+            <div className="mt-4 space-y-5 animate-fade-up rounded-xl border border-white/10 bg-black/20 p-4">
+              <div>
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Named snapshots
+                </p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Spatial snapshots">
+                  {SPATIAL_SNAPSHOT_ORDER.map((id) => {
+                    const snapshot = SPATIAL_SNAPSHOTS[id];
+                    const active = options.spatialSnapshotId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={disabled}
+                        title={snapshot.description}
+                        aria-pressed={active}
+                        onClick={() => patch(snapshotPatch(id))}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                          active
+                            ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200'
+                            : 'border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {snapshot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      const blob = new Blob(
+                        [exportSpatialJson(options, options.spatialSnapshotId ?? 'custom')],
+                        { type: 'application/json' }
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const anchor = document.createElement('a');
+                      anchor.href = url;
+                      anchor.download = 'audioupscaler-spatial.json';
+                      anchor.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    <Download className="h-3 w-3" />
+                    Export JSON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => importRef.current?.click()}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    <Upload className="h-3 w-3" />
+                    Import JSON
+                  </button>
+                  <input
+                    ref={importRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      try {
+                        patch(parseSpatialJson(await file.text()));
+                        setImportError(null);
+                      } catch (error) {
+                        setImportError(
+                          error instanceof Error ? error.message : 'Could not read that snapshot.'
+                        );
+                      }
+                    }}
+                  />
+                </div>
+                {importError && <p className="mt-2 text-[11px] text-amber-300">{importError}</p>}
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Slider
+                  label="Front width"
+                  value={options.frontWidth}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={disabled}
+                  hint="1 keeps the stereo pair; 0 collapses the fronts to mid."
+                  onChange={(frontWidth) => spatial({ frontWidth })}
+                />
+                <Slider
+                  label="Centre extract"
+                  value={options.centerExtract}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={disabled}
+                  hint="How much mid is pulled out of the fronts into the centre."
+                  onChange={(centerExtract) => spatial({ centerExtract })}
+                />
+                <Slider
+                  label="Centre level"
+                  value={options.centerLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={disabled}
+                  hint="Gain applied to the mid signal routed to the centre speaker."
+                  onChange={(centerLevel) => spatial({ centerLevel })}
+                />
+                <Slider
+                  label="Surround level"
+                  value={options.surroundLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={disabled}
+                  hint="Matrix / overall surround gain. Cinematic also uses rear and side levels."
+                  onChange={(surroundLevel) =>
+                    spatial({ surroundLevel, rearLevel: surroundLevel, sideLevel: surroundLevel })
+                  }
+                />
+                <Slider
+                  label="Rear level"
+                  value={options.rearLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={disabled || !advancedActive}
+                  hint={advancedActive ? 'Gain for BL/BR after the difference extract.' : 'Cinematic only.'}
+                  onChange={(rearLevel) => spatial({ rearLevel })}
+                />
+                <Slider
+                  label="Side level"
+                  value={options.sideLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={disabled || !advancedActive || options.layout !== '7.1'}
+                  hint="Gain for SL/SR. 7.1 cinematic only."
+                  onChange={(sideLevel) => spatial({ sideLevel })}
+                />
+                <Slider
+                  label="Rear delay"
+                  value={options.rearDelayMs}
+                  min={0}
+                  max={60}
+                  step={1}
+                  suffix=" ms"
+                  disabled={disabled || !advancedActive}
+                  onChange={(rearDelayMs) => spatial({ rearDelayMs, surroundDelayMs: rearDelayMs })}
+                />
+                <Slider
+                  label="Side delay"
+                  value={options.sideDelayMs}
+                  min={0}
+                  max={60}
+                  step={1}
+                  suffix=" ms"
+                  disabled={disabled || !advancedActive || options.layout !== '7.1'}
+                  onChange={(sideDelayMs) => spatial({ sideDelayMs })}
+                />
+                <Slider
+                  label="LFE level"
+                  value={options.lfeLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={disabled}
+                  onChange={(lfeLevel) => spatial({ lfeLevel })}
+                />
+                <Slider
+                  label="LFE low-pass"
+                  value={options.lfeCrossoverHz}
+                  min={40}
+                  max={250}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={disabled || !advancedActive}
+                  hint={
+                    advancedActive
+                      ? 'LFE low-pass corner. Surround high-pass is a separate control.'
+                      : 'Available with the Cinematic preset.'
+                  }
+                  onChange={(lfeCrossoverHz) => spatial({ lfeCrossoverHz })}
+                />
+                <Slider
+                  label="Surround high-pass"
+                  value={options.surroundHpfHz}
+                  min={20}
+                  max={400}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={disabled || !advancedActive}
+                  onChange={(surroundHpfHz) => spatial({ surroundHpfHz })}
+                />
+                <Slider
+                  label="Surround low-pass"
+                  value={options.surroundLpfHz}
+                  min={0}
+                  max={12000}
+                  step={100}
+                  suffix=" Hz"
+                  disabled={disabled || !advancedActive}
+                  hint="0 leaves the surrounds unfiltered at the top."
+                  onChange={(surroundLpfHz) => spatial({ surroundLpfHz })}
+                />
+                <Slider
+                  label="Front high-pass"
+                  value={options.frontHpfHz}
+                  min={0}
+                  max={250}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={disabled || !advancedActive}
+                  hint="0 disables. Use a low shelf to keep rumble out of the fronts."
+                  onChange={(frontHpfHz) => spatial({ frontHpfHz })}
+                />
+                <Slider
+                  label="Surround echo"
+                  value={options.surroundEchoMs}
+                  min={0}
+                  max={120}
+                  step={5}
+                  suffix=" ms"
+                  disabled={disabled || !advancedActive}
+                  hint="0 disables aecho. Small values add a room tail on the surrounds."
+                  onChange={(surroundEchoMs) => spatial({ surroundEchoMs })}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={options.surroundPhaseInvert}
+                    disabled={disabled || !advancedActive}
+                    onChange={(event) => spatial({ surroundPhaseInvert: event.target.checked })}
+                  />
+                  Invert surround polarity
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-400">
+                  LFE slope
+                  <select
+                    aria-label="LFE slope"
+                    value={options.lfeSlope}
+                    disabled={disabled || !advancedActive}
+                    onChange={(event) =>
+                      spatial({ lfeSlope: Number(event.target.value) as 6 | 12 | 24 })
+                    }
+                    className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-xs text-slate-200"
+                  >
+                    <option value={6}>6 dB/oct</option>
+                    <option value={12}>12 dB/oct</option>
+                    <option value={24}>24 dB/oct</option>
+                  </select>
+                </label>
+              </div>
             </div>
           )}
         </section>

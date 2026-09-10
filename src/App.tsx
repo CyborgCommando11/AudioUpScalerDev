@@ -249,6 +249,13 @@ function App() {
                   <JobCard
                     key={job.id}
                     job={job}
+                    compareJob={
+                      job.status === 'complete' &&
+                      job.id === completed[completed.length - 1]?.id &&
+                      completed.length >= 2
+                        ? completed[completed.length - 2]
+                        : undefined
+                    }
                     onRemove={queue.removeJob}
                     onRetry={queue.retry}
                     onDownload={(target) =>

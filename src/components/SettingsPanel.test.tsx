@@ -78,9 +78,23 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup();
     renderPanel();
 
-    expect(screen.queryByLabelText('LFE crossover')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('LFE low-pass')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
-    expect(screen.getByLabelText('LFE crossover')).toBeInTheDocument();
+    expect(screen.getByLabelText('LFE low-pass')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Film' })).toBeInTheDocument();
+  });
+
+  it('applies a named spatial snapshot as a patch', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    await user.click(screen.getByRole('button', { name: 'Dialogue' }));
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ spatialSnapshotId: 'dialogue', centerLevel: 1 })
+    );
+    expect(onChange.mock.calls[0][0].codec).toBeUndefined();
   });
 
   it('offers preview lengths and explains what the current one does', async () => {
