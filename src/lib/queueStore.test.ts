@@ -114,6 +114,27 @@ describe('QueueStore', () => {
     expect(jobs[0].file.name).toBe('alive.wav');
   });
 
+  it('does not wipe options when a metadata patch omits them', async () => {
+    await store.put({
+      id: 'one',
+      file: audioFile('track.wav', 16),
+      status: 'queued',
+      message: 'Waiting in queue',
+      options,
+    });
+
+    await store.updateMeta('one', {
+      notice: 'Waveform skipped',
+      options: undefined,
+      status: undefined,
+    });
+
+    const row = await store.get('one');
+    expect(row?.options).toEqual(options);
+    expect(row?.status).toBe('queued');
+    expect(row?.notice).toBe('Waveform skipped');
+  });
+
   it('updates analysis metadata without dropping the audio', async () => {
     await store.put({
       id: 'one',

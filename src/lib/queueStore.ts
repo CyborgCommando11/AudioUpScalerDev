@@ -1,3 +1,4 @@
+import { DEFAULT_OPTIONS } from '../audio/codecs';
 import { AudioAnalysis, Job, JobStatus, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { selectEvictions } from './renderStore';
 
@@ -77,7 +78,7 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
     notice: record.notice,
     analysis: record.analysis,
     source: record.source,
-    options: record.options,
+    options: record.options ?? { ...DEFAULT_OPTIONS },
   };
 }
 
@@ -214,7 +215,12 @@ export class QueueStore {
     await this.transact('readwrite', async (store) => {
       const row = await promisify<QueueSourceRecord | undefined>(store.get(id));
       if (!row) return;
-      await promisify(store.put({ ...row, ...patch }));
+      const next: QueueSourceRecord = { ...row };
+      for (const key of Object.keys(patch) as Array<keyof typeof patch>) {
+        const value = patch[key];
+        if (value !== undefined) Object.assign(next, { [key]: value });
+      }
+      await promisify(store.put(next));
     });
   }
 
