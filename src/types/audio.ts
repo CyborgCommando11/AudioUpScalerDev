@@ -50,6 +50,12 @@ export interface AudioAnalysis {
   channelPeaks: number[];
   peakDbfs: number;
   rmsDbfs: number;
+  /**
+   * True when `peaks` come from a leading prefix rather than the whole file.
+   * `durationSeconds` is still the full title when a header or FFmpeg probe
+   * supplied it.
+   */
+  waveformPartial?: boolean;
 }
 
 export interface JobResult {
@@ -74,6 +80,8 @@ export interface Job {
   source?: SourceStreamInfo;
   result?: JobResult;
   error?: string;
+  /** Non-fatal user-visible note, e.g. waveform skipped for a large file. */
+  notice?: string;
   options: ProcessingOptions;
 }
 

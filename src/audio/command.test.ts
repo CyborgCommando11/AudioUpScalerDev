@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFFmpegArgs,
   buildFilterGraph,
+  parseDurationFromLog,
   parseEncoderList,
   parseSourceStream,
   parseTimeFromLog,
@@ -145,6 +146,22 @@ describe('parseTimeFromLog', () => {
 
   it('returns null for unrelated lines', () => {
     expect(parseTimeFromLog('Press [q] to stop')).toBeNull();
+  });
+});
+
+describe('parseDurationFromLog', () => {
+  it('reads the input Duration banner', () => {
+    expect(
+      parseDurationFromLog('  Duration: 00:03:45.12, start: 0.023220, bitrate: 320 kb/s')
+    ).toBeCloseTo(225.12, 5);
+  });
+
+  it('ignores unknown durations', () => {
+    expect(parseDurationFromLog('  Duration: N/A, start: 0.000000, bitrate: N/A')).toBeNull();
+  });
+
+  it('returns null for unrelated lines', () => {
+    expect(parseDurationFromLog('Stream #0:0: Audio: flac, 44100 Hz, stereo')).toBeNull();
   });
 });
 
