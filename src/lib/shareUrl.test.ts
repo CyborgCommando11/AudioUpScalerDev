@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_OPTIONS } from '../audio/codecs';
 import {
   buildShareUrl,
+  encodeJsonHash,
   encodeSettingsToken,
   parseSettingsFromLocation,
   parseSettingsToken,
+  SETTINGS_URL_KIND,
   settingsFromLocation,
 } from './shareUrl';
 
@@ -51,5 +53,21 @@ describe('shareable settings URLs', () => {
 
     expect(applied.preset).toBe('music');
     expect(applied.codec).toBe(DEFAULT_OPTIONS.codec);
+  });
+
+  it('accepts a full options payload in the hash, not only a compact diff', () => {
+    const token = encodeJsonHash({
+      k: SETTINGS_URL_KIND,
+      codec: 'wav',
+      layout: '5.1',
+      preset: 'dialogue',
+      previewSeconds: 15,
+      sampleRate: 48000,
+    });
+    const applied = settingsFromLocation({ hash: `#s=${token}`, search: '' });
+    expect(applied.codec).toBe('wav');
+    expect(applied.layout).toBe('5.1');
+    expect(applied.preset).toBe('dialogue');
+    expect(applied.previewSeconds).toBe(15);
   });
 });

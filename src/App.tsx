@@ -20,6 +20,7 @@ import { audioEngine, EngineInfo, warmEngineWhenIdle } from './audio/engine';
 import {
   autoRepairOptions,
   CODECS,
+  DEFAULT_OPTIONS,
   effectiveBitrateKbps,
   LAYOUTS,
   validateOptions,
@@ -42,7 +43,7 @@ import {
   upsertPreset,
   UserPreset,
 } from './lib/presets';
-import { buildShareUrl, settingsFromLocation } from './lib/shareUrl';
+import { buildShareUrl, parseSettingsFromLocation, settingsFromLocation } from './lib/shareUrl';
 import { downloadBuffer, FolderFile, saveToFolder } from './lib/folderSave';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
 
@@ -127,6 +128,16 @@ function App() {
   useEffect(() => void refreshHistory(), [refreshHistory]);
   useEffect(() => saveSettings(options), [options]);
   useEffect(() => savePresets(presets), [presets]);
+
+  useEffect(() => {
+    const applyFromUrl = () => {
+      const patch = parseSettingsFromLocation(window.location);
+      if (!patch) return;
+      setOptions(applySettingsPatch(DEFAULT_OPTIONS, patch));
+    };
+    window.addEventListener('hashchange', applyFromUrl);
+    return () => window.removeEventListener('hashchange', applyFromUrl);
+  }, []);
 
   useEffect(() => {
     if (!engineInfo.encoders) return;
