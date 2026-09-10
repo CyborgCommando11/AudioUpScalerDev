@@ -15,6 +15,7 @@ export interface QueueSourceRecord extends QueueSourceMeta {
   status: JobStatus;
   message: string;
   notice?: string;
+  error?: string;
   options: ProcessingOptions;
   optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
@@ -30,6 +31,7 @@ export interface QueueSourceInput {
   status: JobStatus;
   message: string;
   notice?: string;
+  error?: string;
   options: ProcessingOptions;
   optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
@@ -37,6 +39,11 @@ export interface QueueSourceInput {
   queueUseId?: string;
   fileIdentity?: string;
   createdAt?: number;
+}
+
+export interface QueuePutResult {
+  stored: boolean;
+  evicted: string[];
 }
 
 const DB_NAME = 'audio-upscaler-queue';
@@ -54,6 +61,12 @@ export const MAX_PERSISTED_SOURCE_BYTES = 128 * 1024 * 1024;
 
 export const QUEUE_SKIP_PERSIST_NOTICE =
   'This file is too large to keep after a reload. It is queued for this session only.';
+
+export const QUEUE_PERSIST_FAILED_NOTICE =
+  'This file could not be saved for the next visit. It is queued for this session only.';
+
+export const QUEUE_EVICTED_NOTICE =
+  'This track was dropped from saved-queue storage to stay under the 256 MB cap. It remains queued for this session only.';
 
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -83,6 +96,7 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
     progress: 0,
     message: interrupted ? 'Waiting in queue' : record.message,
     notice: record.notice,
+    error: record.error,
     analysis: record.analysis,
     source: record.source,
     options: record.options ? { ...DEFAULT_OPTIONS, ...record.options } : { ...DEFAULT_OPTIONS },
@@ -128,7 +142,10 @@ export class QueueStore {
         }
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('Could not open IndexedDB'));
+      request.onerror = () => {
+        this.connection = null;
+        reject(request.error ?? new Error('Could not open IndexedDB'));
+      };
     });
 
     return this.connection;
@@ -152,6 +169,7 @@ export class QueueStore {
     status,
     message,
     notice,
+    error,
     options,
     optionsOverride,
     analysis,
@@ -159,8 +177,14 @@ export class QueueStore {
     queueUseId,
     fileIdentity,
     createdAt = Date.now(),
-  }: QueueSourceInput): Promise<boolean> {
-    if (!canPersistSource(file.size)) return false;
+  }: QueueSourceInput): Promise<QueuePutResult> {
+    if (!canPersistSource(file.size)) return { stored: false, evicted: [] };
+
+    try {
+      await this.open();
+    } catch {
+      return { stored: false, evicted: [] };
+    }
 
     const row: QueueSourceRecord = {
       id,
@@ -171,6 +195,7 @@ export class QueueStore {
       status,
       message,
       notice,
+      error,
       options,
       optionsOverride,
       analysis,
@@ -185,8 +210,8 @@ export class QueueStore {
       return true;
     });
 
-    if (stored) await this.prune();
-    return stored ?? false;
+    const evicted = stored ? await this.prune() : [];
+    return { stored: Boolean(stored), evicted };
   }
 
   async get(id: string): Promise<QueueSourceRecord | null> {
@@ -227,7 +252,16 @@ export class QueueStore {
     patch: Partial<
       Pick<
         QueueSourceRecord,
-        'status' | 'message' | 'notice' | 'analysis' | 'source' | 'options' | 'optionsOverride' | 'queueUseId' | 'fileIdentity'
+        | 'status'
+        | 'message'
+        | 'notice'
+        | 'error'
+        | 'analysis'
+        | 'source'
+        | 'options'
+        | 'optionsOverride'
+        | 'queueUseId'
+        | 'fileIdentity'
       >
     >
   ): Promise<void> {

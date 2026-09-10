@@ -187,6 +187,20 @@ describe('QueueStore', () => {
     expect(row?.data.byteLength).toBe(16);
   });
 
+  it('persists the failure reason so a refresh can show it', async () => {
+    await store.put({
+      id: 'one',
+      file: audioFile('track.wav', 16),
+      status: 'error',
+      message: 'Failed',
+      error: 'FFmpeg exited with code 1',
+      options,
+    });
+
+    const jobs = await store.restore();
+    expect(jobs[0]?.error).toBe('FFmpeg exited with code 1');
+  });
+
   it('evicts the oldest sources once the budget is exceeded', async () => {
     const budgeted = new QueueStore(new IDBFactory(), 80);
 
@@ -198,7 +212,7 @@ describe('QueueStore', () => {
       options,
       createdAt: 1,
     });
-    await budgeted.put({
+    const second = await budgeted.put({
       id: 'new',
       file: audioFile('new.wav', 50),
       status: 'queued',
@@ -207,6 +221,8 @@ describe('QueueStore', () => {
       createdAt: 2,
     });
 
+    expect(second.stored).toBe(true);
+    expect(second.evicted).toEqual(['old']);
     expect((await budgeted.restore()).map((job) => job.id)).toEqual(['new']);
   });
 
@@ -222,7 +238,7 @@ describe('QueueStore', () => {
         message: 'Waiting in queue',
         options,
       })
-    ).toBe(false);
+    ).toEqual({ stored: false, evicted: [] });
     expect(await store.restore()).toEqual([]);
   });
 
@@ -238,7 +254,7 @@ describe('QueueStore', () => {
         message: 'Waiting in queue',
         options,
       })
-    ).toBe(false);
+    ).toEqual({ stored: false, evicted: [] });
     expect(await unavailable.restore()).toEqual([]);
     await expect(unavailable.clear()).resolves.toBeUndefined();
   });

@@ -104,4 +104,34 @@ describe('useJobQueue', () => {
 
     expect(result.current.jobs[0]?.optionsOverride).toEqual({ preset: 'dialogue' });
   });
+
+  it('does not resurrect a job that was removed while persist was in flight', async () => {
+    const store = new QueueStore(new IDBFactory());
+    const inner = store.put.bind(store);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    store.put = async (input) => {
+      await gate;
+      return inner(input);
+    };
+
+    const { result } = renderHook(() =>
+      useJobQueue({ options: { ...DEFAULT_OPTIONS }, store })
+    );
+
+    act(() => {
+      result.current.addFiles([new File(['sound'], 'slow.wav', { type: 'audio/wav' })]);
+    });
+    const id = result.current.jobs[0]?.id as string;
+
+    act(() => {
+      result.current.removeJob(id);
+    });
+    release();
+
+    await waitFor(() => expect(result.current.jobs).toHaveLength(0));
+    await expect(store.restore()).resolves.toEqual([]);
+  });
 });

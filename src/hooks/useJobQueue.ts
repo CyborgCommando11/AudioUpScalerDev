@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Job, JobResult, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { analyseAudio, inspectSource, placeholderAnalysis } from '../audio/analyze';
 import { renderedSeconds } from '../audio/codecs';
-import { parseAttachedPic, parseDurationFromLog, parseSourceStream } from '../audio/command';
+import {
+  codecSupportsCover,
+  parseAttachedPic,
+  parseDurationFromLog,
+  parseSourceStream,
+} from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
 import { effectiveJobOptions } from '../lib/settings';
 import { encodeOptionsForJob } from '../lib/payments/gates';
@@ -14,6 +19,8 @@ import {
 } from '../lib/payments/identity';
 import {
   canPersistSource,
+  QUEUE_EVICTED_NOTICE,
+  QUEUE_PERSIST_FAILED_NOTICE,
   QUEUE_SKIP_PERSIST_NOTICE,
   QueueStore,
   queueStore as defaultQueueStore,
@@ -60,6 +67,8 @@ export function useJobQueue({
   const completedRef = useRef(onCompleted);
   const storeRef = useRef(store);
   const entitledRef = useRef(isEntitled);
+  const jobEpochRef = useRef(new Map<string, number>());
+  const inspectTailRef = useRef(Promise.resolve());
 
   jobsRef.current = jobs;
   optionsRef.current = options;
@@ -76,6 +85,7 @@ export function useJobQueue({
       status: patch.status,
       message: patch.message,
       notice: patch.notice,
+      error: patch.error,
       analysis: patch.analysis,
       source: patch.source,
       options: patch.options,
@@ -104,46 +114,101 @@ export function useJobQueue({
     };
   }, [store]);
 
+  const jobAlive = useCallback((id: string, epoch: number) => {
+    return (jobEpochRef.current.get(id) ?? 0) === epoch && jobsRef.current.some((job) => job.id === id);
+  }, []);
+
+  const markEvicted = useCallback(
+    (ids: string[]) => {
+      ids.forEach((id) => {
+        if (jobsRef.current.some((job) => job.id === id)) {
+          patchJob(id, { notice: joinNotices(QUEUE_EVICTED_NOTICE) });
+        }
+      });
+    },
+    [patchJob]
+  );
+
   const inspectJob = useCallback(
     async (job: Job) => {
+      const epoch = jobEpochRef.current.get(job.id) ?? 0;
       const persistable = canPersistSource(job.size);
-      const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+
       if (persistable) {
-        await storeRef.current.put({
+        if (!jobAlive(job.id, epoch)) return;
+        const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+        const result = await storeRef.current.put({
           id: job.id,
           file: job.file,
           status: latest.status,
           message: latest.message,
+          notice: latest.notice,
+          error: latest.error,
           options: latest.options,
           optionsOverride: latest.optionsOverride,
           queueUseId: latest.queueUseId,
           fileIdentity: latest.fileIdentity,
         });
+        if (!jobAlive(job.id, epoch)) {
+          await storeRef.current.remove(job.id);
+          return;
+        }
+        markEvicted(result.evicted);
+        if (!result.stored) {
+          patchJob(job.id, {
+            notice: joinNotices(latest.notice, QUEUE_PERSIST_FAILED_NOTICE),
+          });
+        } else {
+          const current = jobsRef.current.find((entry) => entry.id === job.id);
+          if (current && jobAlive(job.id, epoch)) {
+            await persistMeta(job.id, {
+              optionsOverride: current.optionsOverride,
+              options: current.options,
+              notice: current.notice,
+              error: current.error,
+              status: current.status,
+              message: current.message,
+            });
+          }
+        }
       }
 
       const inspected = await inspectSource(job.file, (file) => audioEngine.probe(file));
-      const notice = joinNotices(
-        inspected.notice,
-        persistable ? undefined : QUEUE_SKIP_PERSIST_NOTICE
-      );
+      if (!jobAlive(job.id, epoch)) return;
 
-      const live = jobsRef.current.find((entry) => entry.id === job.id) ?? latest;
+      const persistNotice = persistable
+        ? jobsRef.current.find((entry) => entry.id === job.id)?.notice
+        : QUEUE_SKIP_PERSIST_NOTICE;
+      const notice = joinNotices(inspected.notice, persistNotice);
+
+      const live = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
       const canonical = settingsCanonical(
         productSettingsOf(effectiveJobOptions(optionsRef.current, live.optionsOverride))
       );
       let fileIdentity = live.fileIdentity;
       try {
         const bytes = await job.file.arrayBuffer();
+        if (!jobAlive(job.id, epoch)) return;
         fileIdentity = await hashFileIdentityOffThread(bytes, canonical);
       } catch {
         fileIdentity = live.fileIdentity;
       }
 
+      if (!jobAlive(job.id, epoch)) return;
+
       const patch = { ...inspected, notice, fileIdentity };
       patchJob(job.id, patch);
-      if (persistable) await persistMeta(job.id, patch);
+      if (persistable && jobAlive(job.id, epoch)) {
+        const current = jobsRef.current.find((entry) => entry.id === job.id);
+        await persistMeta(job.id, {
+          ...patch,
+          optionsOverride: current?.optionsOverride,
+          options: current?.options,
+        });
+        if (!jobAlive(job.id, epoch)) await storeRef.current.remove(job.id);
+      }
     },
-    [patchJob, persistMeta]
+    [jobAlive, markEvicted, patchJob, persistMeta]
   );
 
   const addFiles = useCallback(
@@ -151,13 +216,16 @@ export function useJobQueue({
       const created = files.map((file) => createJob(file, optionsRef.current));
       setJobs((current) => [...current, ...created]);
       created.forEach((job) => {
-        void inspectJob(job);
+        inspectTailRef.current = inspectTailRef.current
+          .then(() => inspectJob(job))
+          .catch(() => undefined);
       });
     },
     [inspectJob]
   );
 
   const removeJob = useCallback((id: string) => {
+    jobEpochRef.current.set(id, (jobEpochRef.current.get(id) ?? 0) + 1);
     setJobs((current) => {
       const target = current.find((job) => job.id === id);
       if (target?.result) URL.revokeObjectURL(target.result.url);
@@ -173,6 +241,7 @@ export function useJobQueue({
       );
       finished.forEach((job) => {
         if (job.result) URL.revokeObjectURL(job.result.url);
+        jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
         void storeRef.current.remove(job.id);
       });
       return current.filter((job) => !finished.includes(job));
@@ -234,15 +303,17 @@ export function useJobQueue({
       });
 
       const analysis = job.analysis;
+      let inspectedAnalysis = analysis;
       if (!analysis) {
         const inspected = await inspectSource(job.file, (file) => audioEngine.probe(file));
+        inspectedAnalysis = inspected.analysis ?? analysis;
         if (inspected.analysis || inspected.source || inspected.notice) {
           patchJob(job.id, inspected);
         }
       }
 
       const latest = jobsRef.current.find((entry) => entry.id === job.id);
-      const knownAnalysis = latest?.analysis ?? analysis;
+      let knownAnalysis = latest?.analysis ?? inspectedAnalysis ?? analysis;
 
       patchJob(job.id, { status: 'loading', message: 'Starting the FFmpeg engine' });
 
@@ -252,7 +323,9 @@ export function useJobQueue({
       const result = await audioEngine.run(job.file, jobOptions, {
         durationSeconds:
           durationSeconds > 0 ? renderedSeconds(jobOptions, durationSeconds) : undefined,
-        copyCover: Boolean(sourceInfo?.hasCover ?? job.source?.hasCover),
+        copyCover:
+          (sourceInfo?.hasCover ?? job.source?.hasCover) !== false &&
+          codecSupportsCover(jobOptions.codec),
         onProgress: (progress) =>
           patchJob(job.id, {
             status: 'processing',
@@ -276,10 +349,11 @@ export function useJobQueue({
             if (parsedDuration != null && parsedDuration > 0) {
               durationSeconds = parsedDuration;
               const current = jobsRef.current.find((entry) => entry.id === job.id);
+              knownAnalysis = current?.analysis
+                ? { ...current.analysis, durationSeconds: parsedDuration }
+                : { ...placeholderAnalysis(parsedDuration), durationSeconds: parsedDuration };
               patchJob(job.id, {
-                analysis: current?.analysis
-                  ? { ...current.analysis, durationSeconds: parsedDuration }
-                  : { ...placeholderAnalysis(parsedDuration), durationSeconds: parsedDuration },
+                analysis: knownAnalysis,
               });
             }
           }
@@ -287,7 +361,9 @@ export function useJobQueue({
       });
 
       const blob = new Blob([result.data], { type: result.mimeType });
-      const outputAnalysis = await analyseAudio(blob);
+      const outputAnalysis = await analyseAudio(blob, 240, {
+        maxBytes: blob.size,
+      });
 
       const jobResult: JobResult = {
         blob,
@@ -298,6 +374,8 @@ export function useJobQueue({
         elapsedMs: result.elapsedMs,
       };
 
+      const analysisForHistory = knownAnalysis ?? undefined;
+
       patchJob(job.id, {
         status: 'complete',
         progress: 100,
@@ -307,10 +385,11 @@ export function useJobQueue({
         result: jobResult,
       });
 
+      jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
       await storeRef.current.remove(job.id);
 
       completedRef.current?.(
-        { ...job, options: jobOptions, analysis: knownAnalysis ?? undefined },
+        { ...job, options: jobOptions, analysis: analysisForHistory },
         jobResult
       );
     },
@@ -349,7 +428,7 @@ export function useJobQueue({
             message: 'Failed',
             error: message,
           });
-          await persistMeta(next.id, { status: 'error', message: 'Failed' });
+          await persistMeta(next.id, { status: 'error', message: 'Failed', error: message });
         }
       }
     } finally {
