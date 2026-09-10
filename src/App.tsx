@@ -34,7 +34,8 @@ import {
 } from './audio/codecs';
 import { formatDuration } from './audio/format';
 import { createHistoryStore, HistoryMode } from './lib/history';
-import { RenderStore } from './lib/renderStore';
+import { LARGE_RENDER_SESSION_NOTICE, RenderStore } from './lib/renderStore';
+import { canPersistRenderBytes } from './lib/memoryPolicy';
 import {
   applySettingsPatch,
   effectiveJobOptions,
@@ -140,6 +141,11 @@ function App() {
         file_identity: job.fileIdentity ?? null,
         entitled: jobIsEntitled(job, entitlements.isEntitled, paymentsEnabled),
       });
+
+      if (!canPersistRenderBytes(result.blob.size)) {
+        await refreshHistory();
+        return LARGE_RENDER_SESSION_NOTICE;
+      }
 
       const stored = await renderStore.put({
         id: entry.id,

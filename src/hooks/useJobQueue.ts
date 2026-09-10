@@ -35,7 +35,7 @@ import {
 
 export interface UseJobQueueOptions {
   options: ProcessingOptions;
-  onCompleted?: (job: Job, result: JobResult) => void | Promise<void>;
+  onCompleted?: (job: Job, result: JobResult) => void | string | Promise<void | string>;
   store?: QueueStore;
   isEntitled?: (job: Job) => boolean;
   paymentsEnabled?: boolean;
@@ -213,12 +213,14 @@ export function useJobQueue({
         productSettingsOf(effectiveJobOptions(optionsRef.current, live.optionsOverride))
       );
       let fileIdentity = live.fileIdentity;
-      try {
-        const bytes = await job.file.arrayBuffer();
-        if (!jobAlive(job.id, epoch)) return;
-        fileIdentity = await hashFileIdentityOffThread(bytes, canonical);
-      } catch {
-        fileIdentity = live.fileIdentity;
+      if (paymentsEnabledRef.current) {
+        try {
+          const bytes = await job.file.arrayBuffer();
+          if (!jobAlive(job.id, epoch)) return;
+          fileIdentity = await hashFileIdentityOffThread(bytes, canonical);
+        } catch {
+          fileIdentity = live.fileIdentity;
+        }
       }
 
       if (!jobAlive(job.id, epoch)) return;
@@ -300,7 +302,7 @@ export function useJobQueue({
       const epoch = (overrideEpochRef.current.get(id) ?? 0) + 1;
       overrideEpochRef.current.set(id, epoch);
 
-      void (async () => {
+      if (paymentsEnabledRef.current) void (async () => {
         try {
           const bytes = await current.file.arrayBuffer();
           const fileIdentity = await hashFileIdentityOffThread(bytes, nextCanonical);
@@ -449,14 +451,24 @@ export function useJobQueue({
       if (completed) {
         void Promise.resolve(
           completed({ ...job, options: jobOptions, analysis: analysisForHistory }, jobResult)
-        ).catch(() => {
-          patchJob(job.id, {
-            notice: joinNotices(
-              jobsRef.current.find((entry) => entry.id === job.id)?.notice,
-              COMPLETION_PERSIST_FAILED_NOTICE
-            ),
+        )
+          .then((completionNotice) => {
+            if (!completionNotice) return;
+            patchJob(job.id, {
+              notice: joinNotices(
+                jobsRef.current.find((entry) => entry.id === job.id)?.notice,
+                completionNotice
+              ),
+            });
+          })
+          .catch(() => {
+            patchJob(job.id, {
+              notice: joinNotices(
+                jobsRef.current.find((entry) => entry.id === job.id)?.notice,
+                COMPLETION_PERSIST_FAILED_NOTICE
+              ),
+            });
           });
-        });
       }
     },
     [patchJob, persistMeta]

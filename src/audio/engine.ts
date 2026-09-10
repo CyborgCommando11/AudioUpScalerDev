@@ -387,9 +387,6 @@ class AudioEngine {
       const data = await ffmpeg.readFile(outputName);
       if (typeof data === 'string') throw new Error('FFmpeg returned text instead of audio data');
 
-      await ffmpeg.deleteFile(inputName).catch(() => undefined);
-      await ffmpeg.deleteFile(outputName).catch(() => undefined);
-
       return {
         data,
         filename,
@@ -410,6 +407,8 @@ class AudioEngine {
 
       throw toError(error, 'FFmpeg crashed while rendering this file');
     } finally {
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+      await ffmpeg.deleteFile(outputName).catch(() => undefined);
       this.running = false;
       this.activeLogHandler = null;
       try {

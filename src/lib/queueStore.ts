@@ -1,4 +1,8 @@
 import { DEFAULT_OPTIONS } from '../audio/codecs';
+import {
+  canPersistSourceBytes,
+  DESKTOP_SOURCE_PERSIST_BYTES,
+} from './memoryPolicy';
 import { newQueueUseId } from './payments/identity';
 import { AudioAnalysis, Job, JobStatus, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { selectEvictions } from './renderStore';
@@ -57,10 +61,10 @@ const STORE = 'sources';
 export const DEFAULT_QUEUE_BUDGET_BYTES = 256 * 1024 * 1024;
 
 /** A single source larger than this is queued in-memory only. */
-export const MAX_PERSISTED_SOURCE_BYTES = 128 * 1024 * 1024;
+export const MAX_PERSISTED_SOURCE_BYTES = DESKTOP_SOURCE_PERSIST_BYTES;
 
 export const QUEUE_SKIP_PERSIST_NOTICE =
-  'This file is too large to keep after a reload. It is queued for this session only.';
+  'Large file queued for this session; keep this tab open.';
 
 export const QUEUE_PERSIST_FAILED_NOTICE =
   'This file could not be saved for the next visit. It is queued for this session only.';
@@ -107,7 +111,7 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
 }
 
 export function canPersistSource(bytes: number): boolean {
-  return bytes > 0 && bytes <= MAX_PERSISTED_SOURCE_BYTES;
+  return canPersistSourceBytes(bytes);
 }
 
 /**
@@ -186,24 +190,29 @@ export class QueueStore {
       return { stored: false, evicted: [] };
     }
 
-    const row: QueueSourceRecord = {
-      id,
-      name: file.name,
-      mimeType: file.type,
-      bytes: file.size,
-      createdAt,
-      status,
-      message,
-      notice,
-      error,
-      options,
-      optionsOverride,
-      analysis,
-      source,
-      queueUseId: queueUseId || newQueueUseId(),
-      fileIdentity,
-      data: await file.arrayBuffer(),
-    };
+    let row: QueueSourceRecord;
+    try {
+      row = {
+        id,
+        name: file.name,
+        mimeType: file.type,
+        bytes: file.size,
+        createdAt,
+        status,
+        message,
+        notice,
+        error,
+        options,
+        optionsOverride,
+        analysis,
+        source,
+        queueUseId: queueUseId || newQueueUseId(),
+        fileIdentity,
+        data: await file.arrayBuffer(),
+      };
+    } catch {
+      return { stored: false, evicted: [] };
+    }
 
     const stored = await this.transact('readwrite', async (store) => {
       await promisify(store.put(row));

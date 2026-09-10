@@ -1,5 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DESKTOP_RENDER_PERSIST_BYTES } from './memoryPolicy';
 import {
   DEFAULT_RENDER_BUDGET_BYTES,
   RenderMetadata,
@@ -63,6 +64,27 @@ describe('RenderStore', () => {
     expect(stored?.bytes).toBe(32);
     expect(stored?.blob.type).toBe('audio/flac');
     expect(await stored?.blob.text()).toBe('x'.repeat(32));
+  });
+
+  it('reuses an exact output ArrayBuffer without reading the Blob', async () => {
+    const data = new Uint8Array([1, 2, 3]).buffer;
+    const blob = new Blob([data], { type: 'audio/flac' });
+    const read = vi.spyOn(blob, 'arrayBuffer');
+
+    expect(
+      await store.put({ id: 'exact', filename: 'exact.flac', blob, data })
+    ).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(new Uint8Array((await store.get('exact'))!.blob.size)).toHaveLength(3);
+  });
+
+  it('skips a render above the adaptive per-file cap before reading it', async () => {
+    const blob = new Blob(['tiny'], { type: 'audio/wav' });
+    Object.defineProperty(blob, 'size', { value: DESKTOP_RENDER_PERSIST_BYTES + 1 });
+    const read = vi.spyOn(blob, 'arrayBuffer');
+
+    expect(await store.put({ id: 'huge', filename: 'huge.wav', blob })).toBe(false);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('returns null for a render it does not hold', async () => {

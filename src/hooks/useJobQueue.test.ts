@@ -25,6 +25,10 @@ vi.mock('../audio/engine', async () => {
   };
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('useJobQueue', () => {
   it('queues a file immediately without waiting for analysis', async () => {
     const store = new QueueStore(new IDBFactory());
@@ -41,6 +45,46 @@ describe('useJobQueue', () => {
     expect(result.current.jobs[0]?.status).toBe('queued');
     expect(result.current.pendingCount).toBe(1);
     expect(result.current.jobs[0]?.queueUseId).toBeTruthy();
+  });
+
+  it('keeps a large mobile source queued without reading the full File', async () => {
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 Android Mobile' });
+    const file = new File(['header'], 'mobile-large.wav', { type: 'audio/wav' });
+    Object.defineProperty(file, 'size', { value: 33 * 1024 * 1024 });
+    const read = vi.spyOn(file, 'arrayBuffer');
+    const { result, unmount } = renderHook(() =>
+      useJobQueue({
+        options: { ...DEFAULT_OPTIONS },
+        store: new QueueStore(new IDBFactory()),
+        paymentsEnabled: false,
+      })
+    );
+
+    act(() => result.current.addFiles([file]));
+
+    await waitFor(() => expect(result.current.jobs[0]?.notice).toContain('keep this tab open'));
+    expect(result.current.jobs[0]?.status).toBe('queued');
+    expect(read).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('does not hash or fully read a source when payments are off', async () => {
+    vi.mocked(audioEngine.probe).mockClear();
+    const file = new File(['not audio'], 'free.wav', { type: 'audio/wav' });
+    const read = vi.spyOn(file, 'arrayBuffer');
+    const { result } = renderHook(() =>
+      useJobQueue({
+        options: { ...DEFAULT_OPTIONS },
+        store: new QueueStore(undefined),
+        paymentsEnabled: false,
+      })
+    );
+
+    act(() => result.current.addFiles([file]));
+
+    await waitFor(() => expect(audioEngine.probe).toHaveBeenCalled());
+    expect(read).not.toHaveBeenCalled();
+    expect(result.current.jobs[0]?.status).toBe('queued');
   });
 
   it('assigns a new queue_use_id when the same file is queued again', () => {
@@ -220,7 +264,7 @@ describe('render finalization', () => {
 
   async function restoredQueue(
     durationSeconds: number,
-    onCompleted?: () => void | Promise<void>
+    onCompleted?: () => void | string | Promise<void | string>
   ) {
     const store = new QueueStore(new IDBFactory());
     await store.put({
@@ -320,6 +364,31 @@ describe('render finalization', () => {
     expect(await hook.result.current.jobs[0]?.result?.blob.arrayBuffer()).toEqual(
       new Uint8Array([9, 8, 7]).buffer
     );
+  });
+
+  it('keeps a large render downloadable when completion persistence is skipped', async () => {
+    installDecoder();
+    vi.mocked(audioEngine.run).mockResolvedValue({
+      data: new Uint8Array([7, 6, 5]),
+      filename: 'session-only.wav',
+      mimeType: 'audio/wav',
+      elapsedMs: 1000,
+      fellBackToMatrix: false,
+    });
+    const hook = await restoredQueue(
+      60,
+      async () => 'Large render available this session; download it before closing this tab.'
+    );
+
+    act(() => {
+      void hook.result.current.processQueue();
+    });
+    await waitFor(() =>
+      expect(hook.result.current.jobs[0]?.notice).toContain('download it before closing this tab')
+    );
+
+    expect(hook.result.current.jobs[0]?.status).toBe('complete');
+    expect(hook.result.current.jobs[0]?.result?.url).toMatch(/^blob:/);
   });
 
   it('reuses exact buffers and copies offset views only', () => {

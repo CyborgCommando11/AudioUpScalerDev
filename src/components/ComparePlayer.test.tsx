@@ -41,6 +41,20 @@ describe('ComparePlayer', () => {
     expect(screen.queryByRole('button', { name: 'Music' })).not.toBeInTheDocument();
   });
 
+  it('does not preload a huge processed output', () => {
+    const { container } = render(
+      <ComparePlayer
+        originalUrl="blob:orig"
+        processedUrl="blob:huge"
+        originalPeaks={[]}
+        processedPeaks={[]}
+        processedBytes={33 * 1024 * 1024}
+      />
+    );
+
+    expect(container.querySelector('audio')).toHaveAttribute('preload', 'none');
+  });
+
   it('offers headphone and speaker folds for a surround render', () => {
     render(
       <ComparePlayer

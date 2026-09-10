@@ -408,9 +408,12 @@ export function JobCard({
             processedUrl={job.result.url}
             originalPeaks={job.analysis?.peaks ?? []}
             processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+            originalBytes={job.size}
+            processedBytes={job.result.blob.size}
             processedLabel={snapshotLabel(job, 'Processed')}
             alternateUrl={compareJob?.result?.url}
             alternatePeaks={compareJob?.result?.peaks ?? []}
+            alternateBytes={compareJob?.result?.blob.size}
             alternateLabel={compareJob ? snapshotLabel(compareJob, 'Other render') : undefined}
             layout={job.options.layout}
             alternateLayout={compareJob?.options.layout}

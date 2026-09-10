@@ -1,5 +1,5 @@
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_OPTIONS } from '../audio/codecs';
 import {
   canPersistSource,
@@ -229,6 +229,7 @@ describe('QueueStore', () => {
   it('refuses to persist a source over the per-file cap', async () => {
     const huge = audioFile('huge.wav', 8);
     Object.defineProperty(huge, 'size', { value: MAX_PERSISTED_SOURCE_BYTES + 1 });
+    const read = vi.spyOn(huge, 'arrayBuffer');
 
     expect(
       await store.put({
@@ -239,7 +240,23 @@ describe('QueueStore', () => {
         options,
       })
     ).toEqual({ stored: false, evicted: [] });
+    expect(read).not.toHaveBeenCalled();
     expect(await store.restore()).toEqual([]);
+  });
+
+  it('keeps an arrayBuffer failure non-fatal', async () => {
+    const unreadable = audioFile('unreadable.wav');
+    vi.spyOn(unreadable, 'arrayBuffer').mockRejectedValue(new Error('allocation failed'));
+
+    await expect(
+      store.put({
+        id: 'unreadable',
+        file: unreadable,
+        status: 'queued',
+        message: 'Waiting in queue',
+        options,
+      })
+    ).resolves.toEqual({ stored: false, evicted: [] });
   });
 
   it('degrades to a no-op when IndexedDB is unavailable', async () => {

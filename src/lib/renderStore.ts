@@ -1,3 +1,5 @@
+import { canPersistRenderBytes } from './memoryPolicy';
+
 export interface RenderMetadata {
   id: string;
   filename: string;
@@ -34,6 +36,9 @@ const STORE = 'renders';
 
 /** Roughly a dozen high resolution surround renders. */
 export const DEFAULT_RENDER_BUDGET_BYTES = 512 * 1024 * 1024;
+
+export const LARGE_RENDER_SESSION_NOTICE =
+  'Large render available this session; download it before closing this tab.';
 
 /**
  * Ids to drop so the stored renders fit the budget, oldest first. The newest
@@ -123,6 +128,8 @@ export class RenderStore {
     data,
     createdAt = Date.now(),
   }: RenderInput): Promise<boolean> {
+    if (!canPersistRenderBytes(blob.size)) return false;
+
     const row: RenderRow = {
       id,
       filename,

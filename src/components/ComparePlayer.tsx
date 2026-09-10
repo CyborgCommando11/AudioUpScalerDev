@@ -3,6 +3,7 @@ import { Headphones, Pause, Play, RotateCcw, Speaker } from 'lucide-react';
 import { Waveform } from './Waveform';
 import { formatDuration } from '../audio/format';
 import { LayoutId } from '../types/audio';
+import { shouldPreloadAudio } from '../lib/memoryPolicy';
 import {
   connectPreviewGraph,
   previewFoldHint,
@@ -18,9 +19,12 @@ interface ComparePlayerProps {
   processedUrl: string;
   originalPeaks: number[];
   processedPeaks: number[];
+  originalBytes?: number;
+  processedBytes?: number;
   processedLabel?: string;
   alternateUrl?: string;
   alternatePeaks?: number[];
+  alternateBytes?: number;
   alternateLabel?: string;
   layout?: LayoutId;
   alternateLayout?: LayoutId;
@@ -38,9 +42,12 @@ export function ComparePlayer({
   processedUrl,
   originalPeaks,
   processedPeaks,
+  originalBytes = 0,
+  processedBytes = 0,
   processedLabel = 'Processed',
   alternateUrl,
   alternatePeaks = [],
+  alternateBytes = 0,
   alternateLabel = 'Snapshot B',
   layout = 'stereo',
   alternateLayout,
@@ -79,10 +86,20 @@ export function ComparePlayer({
   const playbackLayout = layoutFor(selected);
   const surround = playbackLayout === '5.1' || playbackLayout === '7.1';
 
-  const sources: Record<Source, { url: string; peaks: number[]; label: string }> = {
-    original: { url: originalUrl, peaks: originalPeaks, label: 'Original' },
-    processed: { url: processedUrl, peaks: processedPeaks, label: processedLabel },
-    alternate: { url: alternateUrl ?? '', peaks: alternatePeaks, label: alternateLabel },
+  const sources: Record<Source, { url: string; peaks: number[]; bytes: number; label: string }> = {
+    original: { url: originalUrl, peaks: originalPeaks, bytes: originalBytes, label: 'Original' },
+    processed: {
+      url: processedUrl,
+      peaks: processedPeaks,
+      bytes: processedBytes,
+      label: processedLabel,
+    },
+    alternate: {
+      url: alternateUrl ?? '',
+      peaks: alternatePeaks,
+      bytes: alternateBytes,
+      label: alternateLabel,
+    },
   };
 
   const active = sources[selected];
@@ -481,7 +498,12 @@ export function ComparePlayer({
 
       {error && <p className="mt-2 text-xs text-amber-300">{error}</p>}
 
-      <audio ref={audioRef} src={url} preload="metadata" className="hidden" />
+      <audio
+        ref={audioRef}
+        src={url}
+        preload={shouldPreloadAudio(active.bytes) ? 'metadata' : 'none'}
+        className="hidden"
+      />
     </div>
   );
 }
