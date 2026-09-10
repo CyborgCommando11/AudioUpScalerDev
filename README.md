@@ -14,7 +14,12 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Renders kept on disk** in IndexedDB, so entries in the history panel stay downloadable after a reload, with the oldest evicted once the store passes 512 MB.
 - **Runtime capability probing** — the app asks the loaded FFmpeg build which encoders it actually has and disables the rest instead of failing mid-render.
 - **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
-- **Format validation with one-click fixes**: incompatible combinations (ALAC at 7.1, 192 kHz AAC, surround MP3) are caught before encoding starts and can be repaired from the warning itself.
+- **Named recipes** — save engine + spatial desk + codec in this browser and apply them as a single patch. Copy a share URL that holds settings only, never audio.
+- **Save to folder** for album batches (`showDirectoryPicker`), with a download fallback when the picker is missing.
+- **Channel stems** — export 6 or 8 mono WAVs from a completed 5.1 / 7.1 render for a DAW.
+- **Metadata copy** — title, album and (when present) cover art are mapped into FLAC / ALAC / M4A.
+- **Headphone and speaker preview** — HRTF fold for headphones, or discrete 5.1 / 7.1 when the OS device reports enough channels.
+- **Per-track overrides** — one file in a batch can use a different engine or recipe than the desk.
 - **Loudness normalisation** to an EBU R128 target between -24 and -8 LUFS.
 - **Render history** in Supabase when it is configured, in `localStorage` when it is not, with an automatic fallback if the cloud call fails.
 - **Offline-capable core**: the 32 MB ffmpeg.wasm core is served from the app's own origin, with unpkg as a fallback.
@@ -115,17 +120,22 @@ src/
   audio/
     codecs.ts     Codec, layout and preset tables plus option validation
     command.ts    Filter graph and FFmpeg argument construction, log parsing
-    engine.ts     Core loading, capability probing, encoding, cancellation
+    engine.ts     Core loading, capability probing, encoding, stem export, cancellation
     analyze.ts    Web Audio decoding, waveform peaks and loudness measurement
     format.ts     Human-readable byte, duration and bitrate formatting
+    playback.ts   HRTF / discrete / ITU-fold preview graph
+    stems.ts      Channel-split argument lists for DAW stems
   components/     Drop zone, settings panel, job cards, compare player, history
   hooks/
-    useJobQueue.ts  Sequential batch processing and job state
+    useJobQueue.ts  Sequential batch processing, job state, per-job overrides
   lib/
     supabase.ts    Optional client
     history.ts     Local, Supabase and fallback history stores
     renderStore.ts IndexedDB storage for rendered audio, with eviction
-    settings.ts    Persisted, validated render settings
+    settings.ts    Persisted, validated render settings (patch helpers)
+    presets.ts     Named user recipes in localStorage
+    shareUrl.ts    Settings-only hash / query recipes
+    folderSave.ts  showDirectoryPicker album export + download fallback
 ```
 
 `src/audio` holds pure logic with no React dependency, which is what the majority of the test suite exercises.
@@ -143,5 +153,5 @@ The suite covers option validation, filter graph construction, log parsing, wave
 - Requires a browser with WebAssembly and Web Audio — current Chrome, Edge, Firefox and Safari all qualify.
 - The core is single-threaded, so encoding is roughly real-time on a laptop; a five minute track takes a few minutes to render.
 - The whole file is held in memory, so very large files are limited by the tab's memory budget.
-- Waveforms and the preview player depend on the browser being able to decode the format. Playback of 7.1 FLAC is downmixed by the browser; the downloaded file keeps all channels.
+- Waveforms and the preview player depend on the browser being able to decode the format. Surround preview uses Web Audio: Auto plays discrete channels when the OS device reports 5.1/7.1, otherwise an HRTF headphone fold. The downloaded file always keeps every channel.
 - Multichannel sources are folded to stereo before being upmixed, except when the Passthrough remix engine is selected.

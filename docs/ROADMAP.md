@@ -61,16 +61,20 @@ Shipped on `agent/upmix-engines-26a1`. Existing Direct / Matrix / Cinematic engi
 
 ---
 
-## Slice D — Local integrations (later)
+## Slice D — Local integrations (done)
 
-- Named user presets (beyond spatial snapshots).
-- Shareable settings URLs.
-- `showDirectoryPicker` save-to-folder.
-- Channel stems export.
-- Metadata / cover-art copy into the render.
-- Binaural headphone preview.
-- Multichannel Web Audio output.
-- Per-job option overrides.
+Shipped on `agent/local-integrations-26a1`. Local-first; audio never uploads. Per-file payments stay plan-only (Slice F).
+
+- **Named user presets** — engine + spatial desk + codec stored in `localStorage` and applied as one patch.
+- **Shareable settings URLs** — `#s=` (or `?s=`) JSON of the recipe, never audio.
+- **Save to folder** via `showDirectoryPicker` for album batches; sequential download when the API is missing.
+- **Channel stems** — 6 or 8 mono 24-bit WAVs from a completed 5.1 / 7.1 render, written to a folder or downloaded.
+- **Metadata copy** — `-map_metadata 0` into FLAC / ALAC / AAC / MP3. Attached cover art is copied with `-c:v copy` into FLAC and M4A when FFmpeg reported a video stream; the encode retries without the picture if copy fails. MP3 cover mapping is deferred (wasm/id3 attached-pic is unreliable).
+- **Binaural headphone preview** — Web Audio HRTF panners at ITU speaker angles; documented ITU-R BS.775 fold if the device is stereo or `PannerNode` is missing. `sofalizer` is not in the wasm core.
+- **Multichannel Web Audio output** — Auto/Speakers uses discrete channels when `AudioContext.destination.maxChannelCount` is ≥ 6 / 8.
+- **Per-job overrides** — a queued track can use a different engine or saved recipe than the batch desk.
+
+Out of scope: Stripe, audio upload, Slice E remembered folders / media-server plugins.
 
 ---
 
