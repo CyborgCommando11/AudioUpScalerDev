@@ -78,9 +78,89 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup();
     renderPanel();
 
-    expect(screen.queryByLabelText('LFE crossover')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('LFE low-pass')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
-    expect(screen.getByLabelText('LFE crossover')).toBeInTheDocument();
+    expect(screen.getByLabelText('LFE low-pass')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Film' })).toBeInTheDocument();
+  });
+
+  it('applies a named spatial snapshot as a patch', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    await user.click(screen.getByRole('button', { name: /^Dialogue$/ }));
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ spatialSnapshotId: 'dialogue', centerLevel: 1 })
+    );
+    expect(onChange.mock.calls[0][0].codec).toBeUndefined();
+  });
+
+  it('resets engine spatial knobs and all spatial as patches', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel({ preset: 'cinematic', rearDelayMs: 40 });
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    await user.click(screen.getByRole('button', { name: 'Reset this engine' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ rearDelayMs: 18, spatialSnapshotId: null })
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Reset all spatial' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ spatialSnapshotId: 'film', centerLevel: 0.7 })
+    );
+  });
+
+  it('keeps matrix delay knobs disabled and polarity available', async () => {
+    const user = userEvent.setup();
+    renderPanel({ preset: 'matrix' });
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+
+    expect(screen.getByLabelText('Rear delay')).toBeDisabled();
+    expect(screen.getByLabelText('Surround echo')).toBeDisabled();
+    expect(screen.getByLabelText('Rear level')).not.toBeDisabled();
+    expect(screen.getByLabelText('Invert surround polarity')).not.toBeDisabled();
+    expect(
+      screen.getByText(/Delay, crossovers and echo need a branched engine/)
+    ).toBeInTheDocument();
+  });
+
+  it('lists the new engines and emits a preset patch', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    expect(screen.getByRole('button', { name: /Dialogue \/ Night/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Music \/ Concert/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Decorrelated ambient/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Bass-managed Direct/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Downmix-safe/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Passthrough remix/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Custom/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Dialogue \/ Night/ }));
+    expect(onChange).toHaveBeenCalledWith({ preset: 'dialogue' });
+  });
+
+  it('enables spatial knobs only for what the selected engine reads', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <SettingsPanel options={{ ...DEFAULT_OPTIONS, preset: 'passthrough' }} onChange={vi.fn()} />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    expect(screen.getByLabelText('Rear delay')).toBeDisabled();
+    expect(screen.getByLabelText('LFE low-pass')).toBeDisabled();
+    expect(screen.getByText(/Mix-desk knobs do not apply/)).toBeInTheDocument();
+    unmount();
+
+    renderPanel({ preset: 'bassDirect' });
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    expect(screen.getByLabelText('LFE low-pass')).not.toBeDisabled();
+    expect(screen.getByLabelText('Rear delay')).toBeDisabled();
+    expect(screen.getByLabelText('Centre level')).not.toBeDisabled();
   });
 
   it('offers preview lengths and explains what the current one does', async () => {

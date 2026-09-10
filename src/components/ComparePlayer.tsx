@@ -3,13 +3,17 @@ import { Pause, Play, RotateCcw } from 'lucide-react';
 import { Waveform } from './Waveform';
 import { formatDuration } from '../audio/format';
 
-type Source = 'original' | 'processed';
+type Source = 'original' | 'processed' | 'alternate';
 
 interface ComparePlayerProps {
   originalUrl: string;
   processedUrl: string;
   originalPeaks: number[];
   processedPeaks: number[];
+  processedLabel?: string;
+  alternateUrl?: string;
+  alternatePeaks?: number[];
+  alternateLabel?: string;
 }
 
 export function ComparePlayer({
@@ -17,6 +21,10 @@ export function ComparePlayer({
   processedUrl,
   originalPeaks,
   processedPeaks,
+  processedLabel = 'Processed',
+  alternateUrl,
+  alternatePeaks = [],
+  alternateLabel = 'Snapshot B',
 }: ComparePlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [source, setSource] = useState<Source>('processed');
@@ -26,24 +34,34 @@ export function ComparePlayer({
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const url = source === 'original' ? originalUrl : processedUrl;
-  const peaks = source === 'original' ? originalPeaks : processedPeaks;
+  const sources: Record<Source, { url: string; peaks: number[]; label: string }> = {
+    original: { url: originalUrl, peaks: originalPeaks, label: 'Original' },
+    processed: { url: processedUrl, peaks: processedPeaks, label: processedLabel },
+    alternate: { url: alternateUrl ?? '', peaks: alternatePeaks, label: alternateLabel },
+  };
+
+  const active = sources[source === 'alternate' && !alternateUrl ? 'processed' : source];
+  const url = active.url;
+  const peaks = active.peaks;
 
   /** Switches stems without losing the playhead, so A/B stays aligned. */
   const switchSource = useCallback(
     (next: Source) => {
       const audio = audioRef.current;
       if (!audio || next === source) return;
+      if (next === 'alternate' && !alternateUrl) return;
 
       const time = audio.currentTime;
       const wasPlaying = !audio.paused;
+      const nextUrl =
+        next === 'original' ? originalUrl : next === 'alternate' ? alternateUrl : processedUrl;
 
       setSource(next);
-      audio.src = next === 'original' ? originalUrl : processedUrl;
+      if (nextUrl) audio.src = nextUrl;
       audio.currentTime = time;
       if (wasPlaying) void audio.play().catch(() => setError('Playback failed'));
     },
-    [originalUrl, processedUrl, source]
+    [alternateUrl, originalUrl, processedUrl, source]
   );
 
   useEffect(() => {
@@ -129,19 +147,25 @@ export function ComparePlayer({
           role="group"
           aria-label="Compare source"
         >
-          {(['original', 'processed'] as Source[]).map((option) => (
+          {(
+            [
+              ['original', 'Original'],
+              ['processed', processedLabel],
+              ...(alternateUrl ? ([['alternate', alternateLabel]] as const) : []),
+            ] as Array<[Source, string]>
+          ).map(([option, label]) => (
             <button
               key={option}
               type="button"
               aria-pressed={source === option}
               onClick={() => switchSource(option)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors ${
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                 source === option
                   ? 'bg-white text-slate-900'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {option}
+              {label}
             </button>
           ))}
         </div>

@@ -95,6 +95,36 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(stream.sample_rate).toBe('96000');
   });
 
+  it('renders a cinematic 7.1 desk with extra filters when aecho is available', () => {
+    let filters = '';
+    try {
+      filters = execFileSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' });
+    } catch {
+      return;
+    }
+    if (!filters.includes('aecho')) return;
+
+    const stream = encode(
+      'cinematic-desk.flac',
+      base({
+        surroundEchoMs: 40,
+        surroundEchoMix: 0.3,
+        surroundEchoDecay: 0.4,
+        surroundLpfHz: 8000,
+        frontHpfHz: 80,
+        surroundPhaseInvert: true,
+        sideDelayMs: 11,
+        lfeSlope: 24,
+        centerExtract: 0.3,
+        previewSeconds: 1,
+      })
+    );
+
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+    expect(stream.sample_rate).toBe('96000');
+  });
+
   it('renders matrix 5.1 FLAC at 48 kHz / 16-bit', () => {
     const stream = encode(
       'matrix.flac',
@@ -148,6 +178,91 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     // The fixture is two seconds long.
     expect(duration).toBeGreaterThan(0.9);
     expect(duration).toBeLessThan(1.2);
+  });
+
+  it('renders Dialogue / Night 7.1 with a compressed centre', () => {
+    const stream = encode(
+      'dialogue.flac',
+      base({ preset: 'dialogue', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.codec_name).toBe('flac');
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+    expect(stream.sample_rate).toBe('48000');
+  });
+
+  it('renders Music / Concert 5.1', () => {
+    const stream = encode(
+      'music.flac',
+      base({ preset: 'music', layout: '5.1', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.channels).toBe(6);
+    expect(stream.channel_layout).toBe('5.1');
+  });
+
+  it('renders bass-managed Direct 7.1 WAV', () => {
+    const stream = encode(
+      'bass-direct.wav',
+      base({
+        codec: 'wav',
+        preset: 'bassDirect',
+        bitDepth: 24,
+        sampleRate: 48000,
+        previewSeconds: 1,
+      })
+    );
+
+    expect(stream.codec_name).toBe('pcm_s24le');
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+  });
+
+  it('renders downmix-safe 5.1', () => {
+    const stream = encode(
+      'itu.flac',
+      base({ preset: 'itu', layout: '5.1', sampleRate: 48000, previewSeconds: 1 })
+    );
+
+    expect(stream.channels).toBe(6);
+    expect(stream.channel_layout).toBe('5.1');
+  });
+
+  it('renders passthrough remix 7.1 without folding to stereo first', () => {
+    const args = buildFFmpegArgs(
+      input,
+      join(workDir, 'passthrough.flac'),
+      base({ preset: 'passthrough', previewSeconds: 1 })
+    );
+    expect(args.join(' ')).toContain('aformat=channel_layouts=7.1');
+    expect(args.join(' ')).not.toContain('channel_layouts=stereo');
+
+    const stream = encode(
+      'passthrough.flac',
+      base({ preset: 'passthrough', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+  });
+
+  it('renders decorrelated ambient 7.1 when aphase is available', () => {
+    let filters = '';
+    try {
+      filters = execFileSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' });
+    } catch {
+      return;
+    }
+    if (!filters.includes('aphaser')) return;
+
+    const stream = encode(
+      'ambient.flac',
+      base({ preset: 'ambient', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
   });
 
   it('renders normalised stereo MP3 at the requested rate', () => {

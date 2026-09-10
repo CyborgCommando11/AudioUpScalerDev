@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Job, JobStatus } from '../types/audio';
 import { CODECS, formatSampleRate, LAYOUTS } from '../audio/codecs';
+import { SPATIAL_SNAPSHOTS } from '../audio/spatial';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
 import { ChannelMeter } from './ChannelMeter';
 import { ComparePlayer } from './ComparePlayer';
@@ -24,6 +25,7 @@ interface JobCardProps {
   onRemove: (id: string) => void;
   onDownload: (job: Job) => void;
   onRetry: (id: string) => void;
+  compareJob?: Job;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -99,7 +101,12 @@ function ConversionSummary({ job }: { job: Job }) {
   );
 }
 
-export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
+function snapshotLabel(job: Job, fallback: string): string {
+  const id = job.options.spatialSnapshotId;
+  return id ? SPATIAL_SNAPSHOTS[id].label : fallback;
+}
+
+export function JobCard({ job, onRemove, onDownload, onRetry, compareJob }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
   useEffect(() => () => URL.revokeObjectURL(originalUrl), [originalUrl]);
@@ -131,10 +138,14 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
           </h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
             <span>{formatBytes(job.size)}</span>
-            {job.analysis && (
+            {job.analysis && job.analysis.durationSeconds > 0 && (
               <>
                 <span aria-hidden>•</span>
                 <span>{formatDuration(job.analysis.durationSeconds)}</span>
+              </>
+            )}
+            {job.analysis && job.analysis.channels > 0 && (
+              <>
                 <span aria-hidden>•</span>
                 <span>{job.analysis.channels === 1 ? 'mono' : `${job.analysis.channels} ch`}</span>
               </>
@@ -182,7 +193,16 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
         </div>
       )}
 
-      {job.status === 'queued' && job.analysis && (
+      {job.notice && (
+        <p
+          role="status"
+          className="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+        >
+          {job.notice}
+        </p>
+      )}
+
+      {job.status === 'queued' && job.analysis && job.analysis.peaks.length > 0 && (
         <div className="mt-4">
           <Waveform peaks={job.analysis.peaks} height={44} gradient={['#475569', '#64748b']} />
         </div>
@@ -221,6 +241,10 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
             processedUrl={job.result.url}
             originalPeaks={job.analysis?.peaks ?? []}
             processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+            processedLabel={snapshotLabel(job, 'Processed')}
+            alternateUrl={compareJob?.result?.url}
+            alternatePeaks={compareJob?.result?.peaks ?? []}
+            alternateLabel={compareJob ? snapshotLabel(compareJob, 'Other render') : undefined}
           />
 
           <ChannelMeter

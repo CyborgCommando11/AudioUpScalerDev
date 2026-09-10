@@ -2,10 +2,12 @@ import { ProcessingOptions } from '../types/audio';
 import {
   CODECS,
   DEFAULT_OPTIONS,
+  isUpmixPresetId,
   LAYOUTS,
   PREVIEW_LENGTHS,
   SAMPLE_RATES,
 } from '../audio/codecs';
+import { BASE_SPATIAL, clampSpatialPatch } from '../audio/spatial';
 
 export const SETTINGS_KEY = 'audio-upscaler.settings.v1';
 
@@ -26,9 +28,7 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
 
   if (input.codec && input.codec in CODECS) merged.codec = input.codec;
   if (input.layout && input.layout in LAYOUTS) merged.layout = input.layout;
-  if (input.preset && ['direct', 'matrix', 'cinematic'].includes(input.preset)) {
-    merged.preset = input.preset;
-  }
+  if (isUpmixPresetId(input.preset)) merged.preset = input.preset;
   if (typeof input.sampleRate === 'number' && SAMPLE_RATES.includes(input.sampleRate as never)) {
     merged.sampleRate = input.sampleRate;
   }
@@ -44,24 +44,38 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   if (typeof input.bitrateKbps === 'number') {
     merged.bitrateKbps = clamp(input.bitrateKbps, 64, 1024, DEFAULT_OPTIONS.bitrateKbps);
   }
-  if (typeof input.lfeCrossoverHz === 'number') {
-    merged.lfeCrossoverHz = clamp(input.lfeCrossoverHz, 40, 250, DEFAULT_OPTIONS.lfeCrossoverHz);
+
+  const spatial = clampSpatialPatch(input);
+  Object.assign(merged, spatial);
+
+  // Older settings only stored a single surround level / delay. Fill the
+  // independent rear/side knobs so a refresh does not jump back to defaults.
+  if (typeof input.rearLevel !== 'number' && typeof input.surroundLevel === 'number') {
+    merged.rearLevel = merged.surroundLevel;
   }
-  if (typeof input.surroundDelayMs === 'number') {
-    merged.surroundDelayMs = clamp(input.surroundDelayMs, 0, 60, DEFAULT_OPTIONS.surroundDelayMs);
+  if (typeof input.sideLevel !== 'number' && typeof input.surroundLevel === 'number') {
+    merged.sideLevel = merged.surroundLevel;
   }
-  if (typeof input.surroundLevel === 'number') {
-    merged.surroundLevel = clamp(input.surroundLevel, 0, 1.5, DEFAULT_OPTIONS.surroundLevel);
+  if (typeof input.rearDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
+    merged.rearDelayMs = merged.surroundDelayMs;
   }
-  if (typeof input.centerLevel === 'number') {
-    merged.centerLevel = clamp(input.centerLevel, 0, 1.5, DEFAULT_OPTIONS.centerLevel);
-  }
-  if (typeof input.lfeLevel === 'number') {
-    merged.lfeLevel = clamp(input.lfeLevel, 0, 1.5, DEFAULT_OPTIONS.lfeLevel);
+  if (typeof input.sideDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
+    merged.sideDelayMs = clamp(merged.surroundDelayMs / 2, 0, 80, BASE_SPATIAL.sideDelayMs);
   }
   if (typeof input.normalize === 'boolean') merged.normalize = input.normalize;
   if (typeof input.targetLufs === 'number') {
     merged.targetLufs = clamp(input.targetLufs, -30, -8, DEFAULT_OPTIONS.targetLufs);
+  }
+  if (input.spatialSnapshotId === null) {
+    merged.spatialSnapshotId = null;
+  } else if (
+    input.spatialSnapshotId === 'film' ||
+    input.spatialSnapshotId === 'music' ||
+    input.spatialSnapshotId === 'night' ||
+    input.spatialSnapshotId === 'dialogue' ||
+    input.spatialSnapshotId === 'club'
+  ) {
+    merged.spatialSnapshotId = input.spatialSnapshotId;
   }
 
   return merged;
