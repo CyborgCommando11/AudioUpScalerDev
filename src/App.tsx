@@ -3,6 +3,7 @@ import {
   AudioWaveform,
   StopCircle,
   Download,
+  FolderOpen,
   Github,
   Play,
   Sparkles,
@@ -15,10 +16,11 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useJobQueue } from './hooks/useJobQueue';
-import { audioEngine, EngineInfo } from './audio/engine';
+import { audioEngine, EngineInfo, warmEngineWhenIdle } from './audio/engine';
 import {
   autoRepairOptions,
   CODECS,
+  DEFAULT_OPTIONS,
   effectiveBitrateKbps,
   LAYOUTS,
   validateOptions,
@@ -26,7 +28,23 @@ import {
 import { formatDuration } from './audio/format';
 import { createHistoryStore, HistoryMode } from './lib/history';
 import { RenderStore } from './lib/renderStore';
-import { loadSettings, saveSettings } from './lib/settings';
+import {
+  applySettingsPatch,
+  effectiveJobOptions,
+  loadSettings,
+  saveSettings,
+} from './lib/settings';
+import {
+  createPreset,
+  loadPresets,
+  presetApplyPatch,
+  removePreset,
+  savePresets,
+  upsertPreset,
+  UserPreset,
+} from './lib/presets';
+import { buildShareUrl, parseSettingsFromLocation, settingsFromLocation } from './lib/shareUrl';
+import { downloadBuffer, FolderFile, saveToFolder } from './lib/folderSave';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
 
 function download(blob: Blob, filename: string): void {
@@ -40,13 +58,22 @@ function download(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function initialOptions(): ProcessingOptions {
+  const stored = loadSettings();
+  if (typeof window === 'undefined') return stored;
+  return settingsFromLocation(window.location, stored);
+}
+
 function App() {
-  const [options, setOptions] = useState<ProcessingOptions>(() => loadSettings());
+  const [options, setOptions] = useState<ProcessingOptions>(() => initialOptions());
+  const [presets, setPresets] = useState<UserPreset[]>(() => loadPresets());
   const [engineInfo, setEngineInfo] = useState<EngineInfo>(() => audioEngine.getInfo());
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyMode, setHistoryMode] = useState<HistoryMode>('local');
   const [storedRenders, setStoredRenders] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [stemsJobId, setStemsJobId] = useState<string | null>(null);
 
   const historyStore = useMemo(
     () => createHistoryStore((reason) => setNotice(`Cloud history unavailable: ${reason}`)),
@@ -97,8 +124,20 @@ function App() {
   const queue = useJobQueue({ options, onCompleted: recordHistory });
 
   useEffect(() => audioEngine.subscribe(setEngineInfo), []);
+  useEffect(() => warmEngineWhenIdle(), []);
   useEffect(() => void refreshHistory(), [refreshHistory]);
   useEffect(() => saveSettings(options), [options]);
+  useEffect(() => savePresets(presets), [presets]);
+
+  useEffect(() => {
+    const applyFromUrl = () => {
+      const patch = parseSettingsFromLocation(window.location);
+      if (!patch) return;
+      setOptions(applySettingsPatch(DEFAULT_OPTIONS, patch));
+    };
+    window.addEventListener('hashchange', applyFromUrl);
+    return () => window.removeEventListener('hashchange', applyFromUrl);
+  }, []);
 
   useEffect(() => {
     if (!engineInfo.encoders) return;
@@ -110,11 +149,78 @@ function App() {
     });
   }, [engineInfo.encoders]);
 
-  const blockingIssues = validateOptions(options, engineInfo.encoders).filter(
-    (issue) => issue.level === 'error'
-  );
+  const blockingIssues = [
+    ...validateOptions(options, engineInfo.encoders),
+    ...queue.jobs
+      .filter((job) => job.status === 'queued' && job.optionsOverride)
+      .flatMap((job) =>
+        validateOptions(effectiveJobOptions(options, job.optionsOverride), engineInfo.encoders)
+      ),
+  ].filter((issue) => issue.level === 'error');
   const completed = queue.jobs.filter((job) => job.status === 'complete');
   const canProcess = queue.pendingCount > 0 && !queue.isProcessing && blockingIssues.length === 0;
+
+  const copyShareUrl = useCallback(async () => {
+    const url = buildShareUrl(options);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareStatus('Copied. The link holds settings only — no audio.');
+    } catch {
+      setShareStatus(url);
+    }
+  }, [options]);
+
+  const saveCompletedToFolder = useCallback(async () => {
+    const files: FolderFile[] = [];
+    for (const job of completed) {
+      if (!job.result) continue;
+      files.push({
+        filename: job.result.filename,
+        data: await job.result.blob.arrayBuffer(),
+        mimeType: job.result.blob.type,
+      });
+    }
+    const result = await saveToFolder(files);
+    if (result.status === 'saved') {
+      setNotice(`Saved ${result.count} file${result.count === 1 ? '' : 's'} to the chosen folder.`);
+    } else if (result.status === 'unsupported') {
+      setNotice('This browser has no folder picker, so files were downloaded instead.');
+    } else if (result.status === 'failed') {
+      setNotice(result.error ?? 'Could not save to that folder.');
+    }
+  }, [completed]);
+
+  const exportStems = useCallback(async (job: Job) => {
+    if (!job.result) return;
+    setStemsJobId(job.id);
+    try {
+      const data = new Uint8Array(await job.result.blob.arrayBuffer());
+      const stems = await audioEngine.exportStems(
+        data,
+        job.result.filename,
+        job.options.layout
+      );
+      const files: FolderFile[] = stems.map((stem) => ({
+        filename: stem.filename,
+        data: stem.data,
+        mimeType: 'audio/wav',
+      }));
+      const result = await saveToFolder(files);
+      if (result.status === 'cancelled') return;
+      if (result.status === 'saved') {
+        setNotice(`Wrote ${result.count} mono stems into the chosen folder.`);
+      } else if (result.status === 'unsupported') {
+        setNotice('Folder picker unavailable — stems were downloaded as individual WAVs.');
+      } else if (result.status === 'failed') {
+        files.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
+        setNotice(result.error ?? 'Stems downloaded instead of writing to a folder.');
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not export stems.');
+    } finally {
+      setStemsJobId(null);
+    }
+  }, []);
 
   return (
     <div className="min-h-screen">
@@ -130,7 +236,8 @@ function App() {
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
                 Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
-                your browser. Nothing is uploaded anywhere.
+                your browser. Nothing is uploaded anywhere. Recipes, share URLs and folder export stay
+                on this device.
               </p>
             </div>
           </div>
@@ -213,6 +320,17 @@ function App() {
                     </button>
                   )}
 
+                  {completed.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void saveCompletedToFolder()}
+                      className="flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-white/30"
+                    >
+                      <FolderOpen className="h-4 w-4" />
+                      Save to folder
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={queue.clearFinished}
@@ -238,8 +356,8 @@ function App() {
                 <Sparkles className="h-8 w-8 text-slate-600" />
                 <h2 className="text-lg font-semibold text-slate-300">The queue is empty</h2>
                 <p className="max-w-md text-sm leading-relaxed text-slate-500">
-                  Add one or more tracks to build a batch. Every file is decoded, upmixed and
-                  re-encoded locally with FFmpeg compiled to WebAssembly.
+                  Add one or more tracks to build a batch. Queued files survive a refresh.
+                  Every file is upmixed and re-encoded locally with FFmpeg compiled to WebAssembly.
                 </p>
               </section>
             ) : (
@@ -248,8 +366,20 @@ function App() {
                   <JobCard
                     key={job.id}
                     job={job}
+                    batchOptions={options}
+                    presets={presets}
+                    compareJob={
+                      job.status === 'complete' &&
+                      job.id === completed[completed.length - 1]?.id &&
+                      completed.length >= 2
+                        ? completed[completed.length - 2]
+                        : undefined
+                    }
                     onRemove={queue.removeJob}
                     onRetry={queue.retry}
+                    onOverride={queue.setJobOverride}
+                    onExportStems={(target) => void exportStems(target)}
+                    stemsBusy={stemsJobId === job.id}
                     onDownload={(target) =>
                       target.result && download(target.result.blob, target.result.filename)
                     }
@@ -283,6 +413,20 @@ function App() {
                 disabled={queue.isProcessing}
                 availableEncoders={engineInfo.encoders}
                 totalDurationSeconds={queue.plannedDurationSeconds}
+                presets={presets}
+                onSavePreset={(name) => {
+                  try {
+                    setPresets((current) => upsertPreset(current, createPreset(name, options)));
+                  } catch (error) {
+                    setNotice(error instanceof Error ? error.message : 'Could not save that recipe.');
+                  }
+                }}
+                onApplyPreset={(preset) =>
+                  setOptions((current) => applySettingsPatch(current, presetApplyPatch(preset)))
+                }
+                onDeletePreset={(id) => setPresets((current) => removePreset(current, id))}
+                onCopyShareUrl={() => void copyShareUrl()}
+                shareStatus={shareStatus}
               />
             </section>
           </aside>

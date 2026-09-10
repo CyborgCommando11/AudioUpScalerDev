@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadSettings, normaliseSettings, saveSettings, SETTINGS_KEY } from './settings';
+import {
+  applySettingsPatch,
+  effectiveJobOptions,
+  loadSettings,
+  normaliseSettings,
+  saveSettings,
+  SETTINGS_KEY,
+  settingsPatch,
+} from './settings';
 import { DEFAULT_OPTIONS } from '../audio/codecs';
 
 describe('normaliseSettings', () => {
@@ -37,12 +45,42 @@ describe('normaliseSettings', () => {
       surroundDelayMs: -12,
       surroundLevel: 99,
       targetLufs: 0,
+      frontWidth: 4,
+      surroundEchoMs: -3,
+      surroundEchoMix: 4,
+      lfeSlope: 24,
+      rearLevel: 9,
+      sideDelayMs: 400,
+      surroundHpfHz: 1,
     });
 
     expect(merged.lfeCrossoverHz).toBe(250);
     expect(merged.surroundDelayMs).toBe(0);
     expect(merged.surroundLevel).toBe(1.5);
     expect(merged.targetLufs).toBe(-8);
+    expect(merged.frontWidth).toBe(1);
+    expect(merged.surroundEchoMs).toBe(0);
+    expect(merged.lfeSlope).toBe(24);
+    expect(merged.rearLevel).toBe(1.5);
+    expect(merged.sideDelayMs).toBe(80);
+    expect(merged.surroundHpfHz).toBe(20);
+    expect(merged.surroundEchoMix).toBe(1);
+  });
+
+  it('fills independent rear/side knobs from a legacy surround delay', () => {
+    const merged = normaliseSettings({ surroundDelayMs: 20, surroundLevel: 0.4 });
+
+    expect(merged.rearDelayMs).toBe(20);
+    expect(merged.sideDelayMs).toBe(10);
+    expect(merged.rearLevel).toBe(0.4);
+    expect(merged.sideLevel).toBe(0.4);
+  });
+
+  it('keeps new upmix engines and discards unknown ones', () => {
+    expect(normaliseSettings({ preset: 'dialogue' }).preset).toBe('dialogue');
+    expect(normaliseSettings({ preset: 'bassDirect' }).preset).toBe('bassDirect');
+    expect(normaliseSettings({ preset: 'passthrough' }).preset).toBe('passthrough');
+    expect(normaliseSettings({ preset: 'neural' }).preset).toBe(DEFAULT_OPTIONS.preset);
   });
 });
 
@@ -59,5 +97,43 @@ describe('loadSettings / saveSettings', () => {
   it('returns the defaults when storage holds invalid JSON', () => {
     window.localStorage.setItem(SETTINGS_KEY, '{oops');
     expect(loadSettings()).toEqual(DEFAULT_OPTIONS);
+  });
+});
+
+describe('settingsPatch', () => {
+  it('omits fields that still match the defaults', () => {
+    expect(settingsPatch(DEFAULT_OPTIONS)).toEqual({});
+    expect(settingsPatch({ ...DEFAULT_OPTIONS, codec: 'wav', preset: 'dialogue' })).toEqual({
+      codec: 'wav',
+      preset: 'dialogue',
+    });
+  });
+});
+
+describe('applySettingsPatch', () => {
+  it('merges a patch onto current settings without dropping other fields', () => {
+    const next = applySettingsPatch(
+      { ...DEFAULT_OPTIONS, codec: 'wav' },
+      { preset: 'music', layout: '5.1' }
+    );
+
+    expect(next.codec).toBe('wav');
+    expect(next.preset).toBe('music');
+    expect(next.layout).toBe('5.1');
+  });
+});
+
+describe('effectiveJobOptions', () => {
+  it('returns the batch settings when there is no override', () => {
+    expect(effectiveJobOptions(DEFAULT_OPTIONS)).toBe(DEFAULT_OPTIONS);
+    expect(effectiveJobOptions(DEFAULT_OPTIONS, {})).toBe(DEFAULT_OPTIONS);
+    expect(effectiveJobOptions(DEFAULT_OPTIONS, null)).toBe(DEFAULT_OPTIONS);
+  });
+
+  it('applies a per-job patch on top of the batch desk', () => {
+    const next = effectiveJobOptions(DEFAULT_OPTIONS, { preset: 'dialogue', codec: 'wav' });
+    expect(next.preset).toBe('dialogue');
+    expect(next.codec).toBe('wav');
+    expect(next.layout).toBe(DEFAULT_OPTIONS.layout);
   });
 });

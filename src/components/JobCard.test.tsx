@@ -101,8 +101,44 @@ describe('JobCard', () => {
     const user = userEvent.setup();
     const { onDownload } = renderCard(completedJob());
 
-    await user.click(screen.getByRole('button', { name: /Download/ }));
+    await user.click(screen.getByRole('button', { name: /^Download$/ }));
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers channel stems for a completed surround render', async () => {
+    const user = userEvent.setup();
+    const onExportStems = vi.fn();
+    render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        onExportStems={onExportStems}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Stems$/ }));
+    expect(onExportStems).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a queued job use a different engine than the batch', async () => {
+    const user = userEvent.setup();
+    const onOverride = vi.fn();
+    render(
+      <JobCard
+        job={makeJob()}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        onOverride={onOverride}
+        batchOptions={DEFAULT_OPTIONS}
+      />
+    );
+
+    expect(screen.getByText(/Uses the batch render settings/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Engine for track.mp3'), 'dialogue');
+    expect(onOverride).toHaveBeenCalledWith('job-1', expect.objectContaining({ preset: 'dialogue' }));
   });
 
   it('lets a failed job go back into the queue', async () => {
@@ -131,6 +167,18 @@ describe('JobCard', () => {
     expect(screen.queryByRole('button', { name: /Return to queue/ })).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
     expect(screen.getByText('Rendering channels')).toBeInTheDocument();
+  });
+
+  it('shows a large-file notice while the job stays queued', () => {
+    renderCard(
+      makeJob({
+        notice: 'Waveform skipped — this file is too large to decode safely in the tab.',
+      })
+    );
+
+    expect(
+      screen.getByText(/Waveform skipped — this file is too large to decode safely in the tab/)
+    ).toBeInTheDocument();
   });
 
   it('removes a job on request', async () => {
