@@ -13,9 +13,13 @@ import {
 } from 'lucide-react';
 import { LayoutId, ProcessingOptions } from '../types/audio';
 import {
+  allSpatialResetPatch,
+  engineHint,
+  engineSpatialResetPatch,
   exportSpatialJson,
   parseSpatialJson,
   snapshotPatch,
+  spatialControlEnabled,
   SPATIAL_SNAPSHOT_ORDER,
   SPATIAL_SNAPSHOTS,
 } from '../audio/spatial';
@@ -150,7 +154,10 @@ export function SettingsPanel({
 
   const sampleRates = codec.sampleRates ?? [...SAMPLE_RATES];
   const showUpmixControls = options.layout !== 'stereo';
-  const advancedActive = showUpmixControls && options.preset === 'cinematic';
+  const cinematic = showUpmixControls && options.preset === 'cinematic';
+  const matrixLike = showUpmixControls && options.preset !== 'direct';
+  const knob = (key: Parameters<typeof spatialControlEnabled>[0]) =>
+    disabled || !spatialControlEnabled(key, options.preset, options.layout);
 
   return (
     <div className="space-y-7">
@@ -415,6 +422,7 @@ export function SettingsPanel({
 
           {showAdvanced && (
             <div className="mt-4 space-y-5 animate-fade-up rounded-xl border border-white/10 bg-black/20 p-4">
+              <p className="text-[11px] leading-relaxed text-slate-500">{engineHint(options.preset)}</p>
               <div>
                 <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                   Named snapshots
@@ -443,6 +451,22 @@ export function SettingsPanel({
                   })}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => patch(engineSpatialResetPatch(options.preset))}
+                    className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    Reset this engine
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => patch(allSpatialResetPatch())}
+                    className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    Reset all spatial
+                  </button>
                   <button
                     type="button"
                     disabled={disabled}
@@ -503,7 +527,7 @@ export function SettingsPanel({
                   max={1}
                   step={0.05}
                   suffix=""
-                  disabled={disabled}
+                  disabled={knob('frontWidth')}
                   hint="1 keeps the stereo pair; 0 collapses the fronts to mid."
                   onChange={(frontWidth) => spatial({ frontWidth })}
                 />
@@ -514,7 +538,7 @@ export function SettingsPanel({
                   max={1}
                   step={0.05}
                   suffix=""
-                  disabled={disabled}
+                  disabled={knob('centerExtract')}
                   hint="How much mid is pulled out of the fronts into the centre."
                   onChange={(centerExtract) => spatial({ centerExtract })}
                 />
@@ -525,7 +549,7 @@ export function SettingsPanel({
                   max={1.2}
                   step={0.05}
                   suffix="×"
-                  disabled={disabled}
+                  disabled={knob('centerLevel')}
                   hint="Gain applied to the mid signal routed to the centre speaker."
                   onChange={(centerLevel) => spatial({ centerLevel })}
                 />
@@ -536,8 +560,8 @@ export function SettingsPanel({
                   max={1.2}
                   step={0.05}
                   suffix="×"
-                  disabled={disabled}
-                  hint="Matrix / overall surround gain. Cinematic also uses rear and side levels."
+                  disabled={knob('surroundLevel')}
+                  hint="Sets rear and side together. Adjust them independently below."
                   onChange={(surroundLevel) =>
                     spatial({ surroundLevel, rearLevel: surroundLevel, sideLevel: surroundLevel })
                   }
@@ -549,8 +573,12 @@ export function SettingsPanel({
                   max={1.2}
                   step={0.05}
                   suffix="×"
-                  disabled={disabled || !advancedActive}
-                  hint={advancedActive ? 'Gain for BL/BR after the difference extract.' : 'Cinematic only.'}
+                  disabled={knob('rearLevel')}
+                  hint={
+                    matrixLike
+                      ? 'Gain for BL/BR after the difference extract.'
+                      : 'Direct copy duplicates the fronts into the rears.'
+                  }
                   onChange={(rearLevel) => spatial({ rearLevel })}
                 />
                 <Slider
@@ -560,8 +588,8 @@ export function SettingsPanel({
                   max={1.2}
                   step={0.05}
                   suffix="×"
-                  disabled={disabled || !advancedActive || options.layout !== '7.1'}
-                  hint="Gain for SL/SR. 7.1 cinematic only."
+                  disabled={knob('sideLevel')}
+                  hint="Gain for SL/SR. 7.1 only."
                   onChange={(sideLevel) => spatial({ sideLevel })}
                 />
                 <Slider
@@ -571,7 +599,12 @@ export function SettingsPanel({
                   max={60}
                   step={1}
                   suffix=" ms"
-                  disabled={disabled || !advancedActive}
+                  disabled={knob('rearDelayMs')}
+                  hint={
+                    cinematic
+                      ? 'Decorrelating delay on BL/BR. Independent of the side pair.'
+                      : 'Available with the Cinematic preset — the matrix pan chain has no delay.'
+                  }
                   onChange={(rearDelayMs) => spatial({ rearDelayMs, surroundDelayMs: rearDelayMs })}
                 />
                 <Slider
@@ -581,7 +614,8 @@ export function SettingsPanel({
                   max={60}
                   step={1}
                   suffix=" ms"
-                  disabled={disabled || !advancedActive || options.layout !== '7.1'}
+                  disabled={knob('sideDelayMs')}
+                  hint="Independent 7.1 side delay. Defaults to 9 ms (half of the 18 ms rear)."
                   onChange={(sideDelayMs) => spatial({ sideDelayMs })}
                 />
                 <Slider
@@ -591,7 +625,7 @@ export function SettingsPanel({
                   max={1.2}
                   step={0.05}
                   suffix="×"
-                  disabled={disabled}
+                  disabled={knob('lfeLevel')}
                   onChange={(lfeLevel) => spatial({ lfeLevel })}
                 />
                 <Slider
@@ -601,9 +635,9 @@ export function SettingsPanel({
                   max={250}
                   step={5}
                   suffix=" Hz"
-                  disabled={disabled || !advancedActive}
+                  disabled={knob('lfeCrossoverHz')}
                   hint={
-                    advancedActive
+                    cinematic
                       ? 'LFE low-pass corner. Surround high-pass is a separate control.'
                       : 'Available with the Cinematic preset.'
                   }
@@ -616,7 +650,8 @@ export function SettingsPanel({
                   max={400}
                   step={5}
                   suffix=" Hz"
-                  disabled={disabled || !advancedActive}
+                  disabled={knob('surroundHpfHz')}
+                  hint="Independent of the LFE low-pass. Cinematic graph only."
                   onChange={(surroundHpfHz) => spatial({ surroundHpfHz })}
                 />
                 <Slider
@@ -626,8 +661,8 @@ export function SettingsPanel({
                   max={12000}
                   step={100}
                   suffix=" Hz"
-                  disabled={disabled || !advancedActive}
-                  hint="0 leaves the surrounds unfiltered at the top."
+                  disabled={knob('surroundLpfHz')}
+                  hint="0 leaves the surrounds unfiltered at the top. Band-limits rears as ambience."
                   onChange={(surroundLpfHz) => spatial({ surroundLpfHz })}
                 />
                 <Slider
@@ -637,9 +672,20 @@ export function SettingsPanel({
                   max={250}
                   step={5}
                   suffix=" Hz"
-                  disabled={disabled || !advancedActive}
-                  hint="0 disables. Use a low shelf to keep rumble out of the fronts."
+                  disabled={knob('frontHpfHz')}
+                  hint="0 disables. Keeps rumble out of the fronts so bass is not doubled with the LFE."
                   onChange={(frontHpfHz) => spatial({ frontHpfHz })}
+                />
+                <Slider
+                  label="Surround echo mix"
+                  value={options.surroundEchoMix}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('surroundEchoMix')}
+                  hint="Wet mix for aecho. Delay must also be above zero."
+                  onChange={(surroundEchoMix) => spatial({ surroundEchoMix })}
                 />
                 <Slider
                   label="Surround echo"
@@ -648,9 +694,20 @@ export function SettingsPanel({
                   max={120}
                   step={5}
                   suffix=" ms"
-                  disabled={disabled || !advancedActive}
+                  disabled={knob('surroundEchoMs')}
                   hint="0 disables aecho. Small values add a room tail on the surrounds."
                   onChange={(surroundEchoMs) => spatial({ surroundEchoMs })}
+                />
+                <Slider
+                  label="Surround echo decay"
+                  value={options.surroundEchoDecay}
+                  min={0}
+                  max={0.9}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('surroundEchoDecay')}
+                  hint="aecho decay coefficient. Used when mix and delay are above zero."
+                  onChange={(surroundEchoDecay) => spatial({ surroundEchoDecay })}
                 />
               </div>
 
@@ -659,7 +716,8 @@ export function SettingsPanel({
                   <input
                     type="checkbox"
                     checked={options.surroundPhaseInvert}
-                    disabled={disabled || !advancedActive}
+                    disabled={knob('surroundPhaseInvert')}
+                    aria-label="Invert surround polarity"
                     onChange={(event) => spatial({ surroundPhaseInvert: event.target.checked })}
                   />
                   Invert surround polarity
@@ -669,7 +727,7 @@ export function SettingsPanel({
                   <select
                     aria-label="LFE slope"
                     value={options.lfeSlope}
-                    disabled={disabled || !advancedActive}
+                    disabled={knob('lfeSlope')}
                     onChange={(event) =>
                       spatial({ lfeSlope: Number(event.target.value) as 6 | 12 | 24 })
                     }
