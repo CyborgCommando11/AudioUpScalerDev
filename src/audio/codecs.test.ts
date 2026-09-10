@@ -96,6 +96,19 @@ describe('validateOptions', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ level: 'warning', field: 'preset' });
   });
+
+  it('accepts 4.0 and 5.0 on FLAC and ALAC', () => {
+    expect(validateOptions(base({ layout: '4.0' }))).toEqual([]);
+    expect(validateOptions(base({ codec: 'alac', layout: '5.0', sampleRate: 48000 }))).toEqual([]);
+    expect(CODECS.alac.layouts).toEqual(['stereo', '4.0', '5.0', '5.1']);
+  });
+
+  it('disables EQ when the probed core lacks equalizer', () => {
+    const issues = validateOptions(base({ eqEnabled: true, eqLowDb: 3 }), null, ['volume']);
+    const eq = issues.find((issue) => issue.field === 'eqEnabled');
+    expect(eq?.level).toBe('error');
+    expect(eq?.fix).toEqual({ eqEnabled: false });
+  });
 });
 
 describe('autoRepairOptions', () => {

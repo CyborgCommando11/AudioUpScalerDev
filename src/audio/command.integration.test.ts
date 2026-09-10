@@ -203,6 +203,52 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(stream.channel_layout).toBe('5.1');
   });
 
+  it('renders cinematic 4.0 without an LFE', () => {
+    const stream = encode(
+      'four.flac',
+      base({ layout: '4.0', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.channels).toBe(4);
+    expect(stream.channel_layout).toBe('4.0');
+  });
+
+  it('renders matrix 5.0 without an LFE', () => {
+    const stream = encode(
+      'five.flac',
+      base({ preset: 'matrix', layout: '5.0', previewSeconds: 1, sampleRate: 48000 })
+    );
+
+    expect(stream.channels).toBe(5);
+    expect(stream.channel_layout).toBe('5.0');
+  });
+
+  it('renders a 3-band house curve when equalizer is available', () => {
+    let filters = '';
+    try {
+      filters = execFileSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' });
+    } catch {
+      return;
+    }
+    if (!filters.includes('equalizer')) return;
+
+    const stream = encode(
+      'eq.flac',
+      base({
+        layout: '5.0',
+        preset: 'matrix',
+        previewSeconds: 1,
+        sampleRate: 48000,
+        eqEnabled: true,
+        eqLowDb: 2,
+        eqHighDb: -1,
+      })
+    );
+
+    expect(stream.channels).toBe(5);
+    expect(stream.channel_layout).toBe('5.0');
+  });
+
   it('renders bass-managed Direct 7.1 WAV', () => {
     const stream = encode(
       'bass-direct.wav',

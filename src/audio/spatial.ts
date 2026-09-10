@@ -5,6 +5,7 @@ import {
   SpatialSnapshotId,
   UpmixPresetId,
 } from '../types/audio';
+import { layoutHasLfe } from './codecs';
 
 export const SPATIAL_KEYS = [
   'lfeCrossoverHz',
@@ -352,6 +353,9 @@ export function spatialControlEnabled(
 ): boolean {
   if (layout === 'stereo') return false;
   if ((key === 'sideLevel' || key === 'sideDelayMs') && layout !== '7.1') return false;
+  if ((key === 'lfeLevel' || key === 'lfeCrossoverHz' || key === 'lfeSlope') && !layoutHasLfe(layout)) {
+    return false;
+  }
   return engineSpatialKeys(preset).includes(key);
 }
 

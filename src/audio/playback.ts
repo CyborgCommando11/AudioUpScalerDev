@@ -18,6 +18,19 @@ export interface ChannelPosition {
  * living-room layout; 7.1 adds sides at ±90°.
  */
 export const LAYOUT_POSITIONS: Record<Exclude<LayoutId, 'stereo'>, ChannelPosition[]> = {
+  '4.0': [
+    { id: 'FL', azimuthDeg: -30, elevationDeg: 0 },
+    { id: 'FR', azimuthDeg: 30, elevationDeg: 0 },
+    { id: 'FC', azimuthDeg: 0, elevationDeg: 0 },
+    { id: 'BC', azimuthDeg: 180, elevationDeg: 0 },
+  ],
+  '5.0': [
+    { id: 'FL', azimuthDeg: -30, elevationDeg: 0 },
+    { id: 'FR', azimuthDeg: 30, elevationDeg: 0 },
+    { id: 'FC', azimuthDeg: 0, elevationDeg: 0 },
+    { id: 'BL', azimuthDeg: -110, elevationDeg: 0 },
+    { id: 'BR', azimuthDeg: 110, elevationDeg: 0 },
+  ],
   '5.1': [
     { id: 'FL', azimuthDeg: -30, elevationDeg: 0 },
     { id: 'FR', azimuthDeg: 30, elevationDeg: 0 },
@@ -75,6 +88,8 @@ export function stereoFoldGains(channel: string): { left: number; right: number 
     case 'BR':
     case 'SR':
       return { left: 0, right: ITU };
+    case 'BC':
+      return { left: ITU, right: ITU };
     default:
       return { left: ITU, right: ITU };
   }

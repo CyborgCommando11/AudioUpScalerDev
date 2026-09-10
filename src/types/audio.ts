@@ -1,6 +1,11 @@
 export type CodecId = 'flac' | 'alac' | 'wav' | 'aac' | 'mp3';
 
-export type LayoutId = 'stereo' | '5.1' | '7.1';
+export type LayoutId = 'stereo' | '4.0' | '5.0' | '5.1' | '7.1';
+
+export interface EqCurvePoint {
+  hz: number;
+  gainDb: number;
+}
 
 export type UpmixPresetId =
   | 'direct'
@@ -58,6 +63,19 @@ export interface ProcessingOptions {
   spatialSnapshotId?: SpatialSnapshotId | null;
   normalize: boolean;
   targetLufs: number;
+  /** When false the house curve is omitted from the graph. */
+  eqEnabled: boolean;
+  eqLowHz: number;
+  eqLowDb: number;
+  eqLowQ: number;
+  eqMidHz: number;
+  eqMidDb: number;
+  eqMidQ: number;
+  eqHighHz: number;
+  eqHighDb: number;
+  eqHighQ: number;
+  /** Optional imported REW / text house curve. Null means no imported points. */
+  eqCurve: EqCurvePoint[] | null;
 }
 
 export type JobStatus =

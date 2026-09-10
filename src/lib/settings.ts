@@ -8,6 +8,7 @@ import {
   SAMPLE_RATES,
 } from '../audio/codecs';
 import { BASE_SPATIAL, clampSpatialPatch, matchingSnapshotId } from '../audio/spatial';
+import { clampEqPatch } from '../audio/eq';
 
 export const SETTINGS_KEY = 'audio-upscaler.settings.v1';
 
@@ -62,6 +63,8 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   if (typeof input.sideDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
     merged.sideDelayMs = clamp(merged.surroundDelayMs / 2, 0, 80, BASE_SPATIAL.sideDelayMs);
   }
+  Object.assign(merged, clampEqPatch(input));
+
   if (typeof input.normalize === 'boolean') merged.normalize = input.normalize;
   if (typeof input.targetLufs === 'number') {
     merged.targetLufs = clamp(input.targetLufs, -30, -8, DEFAULT_OPTIONS.targetLufs);

@@ -95,6 +95,8 @@ describe('spatial snapshots', () => {
     expect(spatialControlEnabled('rearDelayMs', 'matrix', '7.1')).toBe(false);
     expect(spatialControlEnabled('rearDelayMs', 'custom', '7.1')).toBe(true);
     expect(spatialControlEnabled('lfeCrossoverHz', 'bassDirect', '5.1')).toBe(true);
+    expect(spatialControlEnabled('lfeCrossoverHz', 'cinematic', '4.0')).toBe(false);
+    expect(spatialControlEnabled('lfeLevel', 'cinematic', '5.0')).toBe(false);
     expect(spatialControlEnabled('lfeLevel', 'direct', '7.1')).toBe(false);
     expect(spatialControlEnabled('centerLevel', 'direct', '7.1')).toBe(true);
     expect(engineHint('direct')).toMatch(/Bass-managed Direct/i);

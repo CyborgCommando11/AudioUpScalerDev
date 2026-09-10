@@ -24,6 +24,8 @@ describe('surround preview', () => {
     expect(stereoFoldGains('FC').right).toBeCloseTo(Math.SQRT1_2);
     expect(stereoFoldGains('BL').right).toBe(0);
     expect(stereoFoldGains('LFE')).toEqual({ left: 0.5, right: 0.5 });
+    expect(stereoFoldGains('BC').left).toBeCloseTo(Math.SQRT1_2);
+    expect(stereoFoldGains('BC').right).toBeCloseTo(Math.SQRT1_2);
   });
 
   it('uses discrete output when the OS device has enough channels', () => {
@@ -34,6 +36,8 @@ describe('surround preview', () => {
     expect(resolvePreviewFold('headphones', '7.1', 8)).toBe('hrtf');
     expect(resolvePreviewFold('speakers', '5.1', 2)).toBe('fold');
     expect(resolvePreviewFold('auto', 'stereo', 2)).toBe('passthrough');
+    expect(canPlayDiscrete(4, '4.0')).toBe(true);
+    expect(canPlayDiscrete(4, '5.0')).toBe(false);
   });
 
   it('documents the headphone fold', () => {

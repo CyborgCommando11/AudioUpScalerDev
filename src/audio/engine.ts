@@ -8,6 +8,7 @@ import {
   codecSupportsCover,
   parseDurationFromLog,
   parseEncoderList,
+  parseFilterList,
   parseTimeFromLog,
   simplifyOptions,
   sourceStreamFromLogs,
@@ -50,6 +51,7 @@ export interface EngineInfo {
   state: EngineState;
   source: 'local' | 'cdn' | null;
   encoders: string[] | null;
+  filters: string[] | null;
   error?: string;
 }
 
@@ -99,7 +101,7 @@ const PROBE_PREFIX_BYTES = 8 * 1024 * 1024;
 class AudioEngine {
   private ffmpeg: FFmpeg | null = null;
   private loadPromise: Promise<FFmpeg> | null = null;
-  private info: EngineInfo = { state: 'idle', source: null, encoders: null };
+  private info: EngineInfo = { state: 'idle', source: null, encoders: null, filters: null };
   private listeners = new Set<(info: EngineInfo) => void>();
   private logLines: string[] = [];
   private activeLogHandler: ((line: string) => void) | null = null;
@@ -164,7 +166,8 @@ class AudioEngine {
       // Probed before the engine is announced as ready so a render can never
       // run an `-encoders` command concurrently with an encode.
       const encoders = await this.probeEncoders(ffmpeg);
-      this.setInfo({ state: 'ready', source, encoders });
+      const filters = await this.probeFilters(ffmpeg);
+      this.setInfo({ state: 'ready', source, encoders, filters });
 
       return ffmpeg;
     })();
@@ -208,6 +211,22 @@ class AudioEngine {
       return encoders.length > 0 ? encoders : null;
     } catch {
       // Capability probing is best-effort: fall back to the static codec table.
+      return null;
+    } finally {
+      this.activeLogHandler = null;
+    }
+  }
+
+  /** Asks the loaded core which filters it was compiled with. */
+  private async probeFilters(ffmpeg: FFmpeg): Promise<string[] | null> {
+    const captured: string[] = [];
+    this.activeLogHandler = (line) => captured.push(line);
+
+    try {
+      await ffmpeg.exec(['-hide_banner', '-filters']);
+      const filters = parseFilterList(captured.join('\n'));
+      return filters.length > 0 ? filters : null;
+    } catch {
       return null;
     } finally {
       this.activeLogHandler = null;

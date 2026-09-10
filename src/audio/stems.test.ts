@@ -7,6 +7,8 @@ describe('channel stems', () => {
     expect(five.map((stem) => stem.channel)).toEqual(['FL', 'FR', 'FC', 'LFE', 'BL', 'BR']);
     expect(five[0]?.filename).toBe('album_track_FL.wav');
     expect(layoutHasStems('5.1')).toBe(true);
+    expect(layoutHasStems('4.0')).toBe(true);
+    expect(layoutHasStems('5.0')).toBe(true);
     expect(layoutHasStems('stereo')).toBe(false);
 
     const seven = stemSpecs('song.wav', '7.1');

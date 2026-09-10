@@ -5,6 +5,7 @@ import {
   parseAttachedPic,
   parseDurationFromLog,
   parseEncoderList,
+  parseFilterList,
   parseSourceStream,
   parseTimeFromLog,
   simplifyOptions,
@@ -50,6 +51,37 @@ describe('buildFilterGraph', () => {
 
     expect(graph.value).toContain('join=inputs=4:channel_layout=5.1');
     expect(graph.value).not.toContain('[side]');
+  });
+
+  it('builds a 5.0 graph without LFE or sides', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic', layout: '5.0' }));
+
+    expect(graph.value).toContain('join=inputs=3:channel_layout=5.0');
+    expect(graph.value).toContain('map=0.0-FL|0.1-FR|1.0-FC|2.0-BL|2.1-BR');
+    expect(graph.value).not.toContain('LFE');
+    expect(graph.value).not.toContain('[side]');
+    expect(graph.value).toContain('asplit=3[fr][ce][su]');
+  });
+
+  it('builds a 4.0 graph with a mono back-centre and no LFE', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic', layout: '4.0' }));
+
+    expect(graph.value).toContain('join=inputs=3:channel_layout=4.0');
+    expect(graph.value).toContain('map=0.0-FL|0.1-FR|1.0-FC|2.0-BC');
+    expect(graph.value).toContain('pan=mono|c0=0.5*c0+0.5*c1');
+    expect(graph.value).not.toContain('LFE');
+    expect(graph.value).not.toContain('[side]');
+  });
+
+  it('inserts the house curve after the stereo fold', () => {
+    const graph = buildFilterGraph(
+      base({ preset: 'matrix', layout: '5.0', eqEnabled: true, eqLowDb: 2, eqHighDb: -1 })
+    );
+
+    expect(graph.value).toContain('equalizer=f=80:t=q:w=0.7:g=2');
+    expect(graph.value).toContain('equalizer=f=8000:t=q:w=0.7:g=-1');
+    expect(graph.value).toContain('pan=5.0|');
+    expect(graph.value).not.toContain('LFE=');
   });
 
   it('uses a single pan matrix for the matrix preset', () => {
@@ -392,5 +424,20 @@ describe('parseEncoderList', () => {
 
   it('returns nothing when the output is not an encoder table', () => {
     expect(parseEncoderList('ffmpeg version 6.0\nbuilt with emcc')).toEqual([]);
+  });
+});
+
+describe('parseFilterList', () => {
+  it('reads filter names from an ffmpeg -filters table', () => {
+    const output = [
+      'Filters:',
+      '  T. = Timeline support',
+      '  ... aecho             Add echoing to the audio',
+      ' T.C equalizer          Apply two-pole peaking equalization',
+      ' T.C firequalizer       Finite Impulse Response Equalizer',
+      ' ..C volume             Change input volume',
+    ].join('\n');
+
+    expect(parseFilterList(output)).toEqual(['aecho', 'equalizer', 'firequalizer', 'volume']);
   });
 });

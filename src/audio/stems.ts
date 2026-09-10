@@ -70,5 +70,5 @@ export function buildSingleStemArgs(
 }
 
 export function layoutHasStems(layout: LayoutId): boolean {
-  return layout === '5.1' || layout === '7.1';
+  return layout === '4.0' || layout === '5.0' || layout === '5.1' || layout === '7.1';
 }

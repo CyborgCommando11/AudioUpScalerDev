@@ -24,6 +24,20 @@ describe('normaliseSettings', () => {
     expect(merged.sampleRate).toBe(48000);
   });
 
+  it('keeps 4.0 / 5.0 layouts and a house-curve patch', () => {
+    const merged = normaliseSettings({
+      layout: '4.0',
+      eqEnabled: true,
+      eqLowDb: 3,
+      eqCurve: [{ hz: 80, gainDb: 2 }],
+    });
+    expect(merged.layout).toBe('4.0');
+    expect(merged.eqEnabled).toBe(true);
+    expect(merged.eqLowDb).toBe(3);
+    expect(merged.eqCurve).toEqual([{ hz: 80, gainDb: 2 }]);
+    expect(normaliseSettings({ layout: '5.0' }).layout).toBe('5.0');
+  });
+
   it('discards values this build no longer supports', () => {
     const merged = normaliseSettings({ codec: 'dts', layout: '22.2', sampleRate: 1 });
 
