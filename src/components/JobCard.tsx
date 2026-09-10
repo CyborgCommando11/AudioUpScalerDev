@@ -16,7 +16,14 @@ import {
   X,
 } from 'lucide-react';
 import { Job, JobStatus, ProcessingOptions, UpmixPresetId } from '../types/audio';
-import { CODECS, formatSampleRate, LAYOUTS, UPMIX_PRESET_ORDER, UPMIX_PRESETS } from '../audio/codecs';
+import {
+  CODECS,
+  formatSampleRate,
+  LAYOUTS,
+  UPMIX_PRESET_ORDER,
+  UPMIX_PRESETS,
+  validateOptions,
+} from '../audio/codecs';
 import { layoutHasStems } from '../audio/stems';
 import { SPATIAL_SNAPSHOTS } from '../audio/spatial';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
@@ -44,6 +51,7 @@ interface JobCardProps {
   devUnlockEnabled?: boolean;
   needsFullEncode?: boolean;
   onEncodeFull?: (job: Job) => void;
+  availableEncoders?: string[] | null;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -141,6 +149,7 @@ export function JobCard({
   devUnlockEnabled = false,
   needsFullEncode = false,
   onEncodeFull,
+  availableEncoders,
 }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
@@ -158,6 +167,9 @@ export function JobCard({
     job.result && job.size > 0 ? job.result.blob.size / job.size : null;
   const customised = Boolean(job.optionsOverride && Object.keys(job.optionsOverride).length > 0);
   const showOverride = Boolean(onOverride) && (job.status === 'queued' || job.status === 'cancelled');
+  const overrideIssues = showOverride
+    ? validateOptions(liveOptions, availableEncoders).filter((issue) => issue.level === 'error')
+    : [];
 
   return (
     <article className="animate-fade-up panel overflow-hidden p-5">
@@ -310,6 +322,13 @@ export function JobCard({
               ? `${UPMIX_PRESETS[liveOptions.preset].label} · ${CODECS[liveOptions.codec].shortLabel} ${LAYOUTS[liveOptions.layout].label} for this file only.`
               : 'Uses the batch render settings until you change them here.'}
           </p>
+          {overrideIssues.length > 0 && (
+            <ul className="mt-2 space-y-1 text-[11px] text-amber-200">
+              {overrideIssues.map((issue) => (
+                <li key={`${issue.field}-${issue.message}`}>{issue.message}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -364,6 +383,7 @@ export function JobCard({
             alternatePeaks={compareJob?.result?.peaks ?? []}
             alternateLabel={compareJob ? snapshotLabel(compareJob, 'Other render') : undefined}
             layout={job.options.layout}
+            alternateLayout={compareJob?.options.layout}
           />
 
           <ChannelMeter

@@ -42,6 +42,7 @@ import {
   validateOptions,
 } from '../audio/codecs';
 import { formatBitrate, formatBytes } from '../audio/format';
+import { downloadBuffer } from '../lib/folderSave';
 import { UserPreset } from '../lib/presets';
 
 interface SettingsPanelProps {
@@ -162,6 +163,7 @@ export function SettingsPanel({
   const [importError, setImportError] = useState<string | null>(null);
   const [presetName, setPresetName] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
+  const importGenRef = useRef(0);
 
   const codec = CODECS[options.codec];
   const issues = validateOptions(options, availableEncoders);
@@ -584,12 +586,9 @@ export function SettingsPanel({
                         [exportSpatialJson(options, options.spatialSnapshotId ?? 'custom')],
                         { type: 'application/json' }
                       );
-                      const url = URL.createObjectURL(blob);
-                      const anchor = document.createElement('a');
-                      anchor.href = url;
-                      anchor.download = 'audioupscaler-spatial.json';
-                      anchor.click();
-                      URL.revokeObjectURL(url);
+                      void blob.arrayBuffer().then((data) => {
+                        downloadBuffer(data, 'audioupscaler-spatial.json', 'application/json');
+                      });
                     }}
                     className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
                   >
@@ -614,10 +613,14 @@ export function SettingsPanel({
                       const file = event.target.files?.[0];
                       event.target.value = '';
                       if (!file) return;
+                      const gen = (importGenRef.current += 1);
                       try {
-                        patch(parseSpatialJson(await file.text()));
+                        const text = await file.text();
+                        if (importGenRef.current !== gen) return;
+                        patch(parseSpatialJson(text));
                         setImportError(null);
                       } catch (error) {
+                        if (importGenRef.current !== gen) return;
                         setImportError(
                           error instanceof Error ? error.message : 'Could not read that snapshot.'
                         );

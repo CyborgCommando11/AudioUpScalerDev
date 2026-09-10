@@ -132,6 +132,10 @@ export function connectPreviewGraph(
 ): { disconnect: () => void } {
   const nodes: AudioNode[] = [];
   const dest = ctx.destination;
+  const previousCount = dest.channelCount;
+  const previousMode = dest.channelCountMode;
+  const previousInterp = dest.channelInterpretation;
+  let changedDest = false;
 
   const disconnect = () => {
     try {
@@ -144,6 +148,15 @@ export function connectPreviewGraph(
         node.disconnect();
       } catch {
         // Already disconnected.
+      }
+    }
+    if (changedDest) {
+      try {
+        dest.channelCountMode = previousMode;
+        dest.channelInterpretation = previousInterp;
+        dest.channelCount = previousCount;
+      } catch {
+        // Some devices reject restoring the destination.
       }
     }
   };
@@ -159,6 +172,7 @@ export function connectPreviewGraph(
       dest.channelCount = Math.max(2, count);
       dest.channelCountMode = 'explicit';
       dest.channelInterpretation = 'discrete';
+      changedDest = true;
     } catch {
       // Some devices reject an explicit channelCount; fall through to a fold.
       return connectPreviewGraph(ctx, source, bufferChannels, layout, 'fold');

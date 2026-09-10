@@ -23,6 +23,7 @@ interface ComparePlayerProps {
   alternatePeaks?: number[];
   alternateLabel?: string;
   layout?: LayoutId;
+  alternateLayout?: LayoutId;
 }
 
 function AudioContextCtor(): typeof AudioContext | null {
@@ -42,6 +43,7 @@ export function ComparePlayer({
   alternatePeaks = [],
   alternateLabel = 'Snapshot B',
   layout = 'stereo',
+  alternateLayout,
 }: ComparePlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -51,6 +53,9 @@ export function ComparePlayer({
   const offsetRef = useRef(0);
   const usingGraphRef = useRef(false);
   const rafRef = useRef(0);
+  const durationRef = useRef(0);
+  const foldRef = useRef<PreviewFold>('auto');
+  const playGenRef = useRef(0);
 
   const [source, setSource] = useState<Source>('processed');
   const [isPlaying, setIsPlaying] = useState(false);
@@ -62,7 +67,17 @@ export function ComparePlayer({
   const [resolved, setResolved] = useState<ResolvedPreview>('passthrough');
   const [maxChannels, setMaxChannels] = useState(2);
 
-  const surround = layout === '5.1' || layout === '7.1';
+  foldRef.current = fold;
+
+  const layoutFor = useCallback(
+    (next: Source): LayoutId =>
+      next === 'alternate' && alternateLayout ? alternateLayout : layout,
+    [alternateLayout, layout]
+  );
+
+  const selected: Source = source === 'alternate' && !alternateUrl ? 'processed' : source;
+  const playbackLayout = layoutFor(selected);
+  const surround = playbackLayout === '5.1' || playbackLayout === '7.1';
 
   const sources: Record<Source, { url: string; peaks: number[]; label: string }> = {
     original: { url: originalUrl, peaks: originalPeaks, label: 'Original' },
@@ -70,14 +85,15 @@ export function ComparePlayer({
     alternate: { url: alternateUrl ?? '', peaks: alternatePeaks, label: alternateLabel },
   };
 
-  const active = sources[source === 'alternate' && !alternateUrl ? 'processed' : source];
+  const active = sources[selected];
   const url = active.url;
   const peaks = active.peaks;
-  const useGraph = surround && source !== 'original';
+  const useGraph = surround && selected !== 'original';
 
   const stopGraph = useCallback(() => {
     const graph = graphRef.current;
     if (!graph) return;
+    graph.source.onended = null;
     try {
       graph.source.stop();
     } catch {
@@ -102,27 +118,32 @@ export function ComparePlayer({
     const ctx = ctxRef.current;
     if (!ctx || !usingGraphRef.current) return;
     const elapsed = ctx.currentTime - startedAtRef.current + offsetRef.current;
-    const total = duration > 0 ? duration : elapsed;
+    const total = durationRef.current > 0 ? durationRef.current : elapsed;
     setCurrentTime(elapsed);
     if (total > 0) setPosition(Math.min(1, elapsed / total));
     rafRef.current = requestAnimationFrame(tickGraph);
-  }, [duration]);
+  }, []);
 
   const playGraph = useCallback(
-    async (nextUrl: string, at: number) => {
+    async (nextUrl: string, at: number, nextFold: PreviewFold, nextLayout: LayoutId, gen: number) => {
       const ctx = await ensureContext();
       if (!ctx) throw new Error('Web Audio is unavailable in this browser.');
+      if (playGenRef.current !== gen) return;
 
       let buffer = buffersRef.current.get(nextUrl);
       if (!buffer) {
         const data = await (await fetch(nextUrl)).arrayBuffer();
+        if (playGenRef.current !== gen) return;
         buffer = await ctx.decodeAudioData(data.slice(0));
+        if (playGenRef.current !== gen) return;
         buffersRef.current.set(nextUrl, buffer);
       }
 
+      if (playGenRef.current !== gen) return;
       stopGraph();
-      const mode = resolvePreviewFold(fold, layout, ctx.destination.maxChannelCount || 2);
+      const mode = resolvePreviewFold(nextFold, nextLayout, ctx.destination.maxChannelCount || 2);
       setResolved(mode);
+      durationRef.current = buffer.duration;
       setDuration(buffer.duration);
 
       const node = ctx.createBufferSource();
@@ -131,7 +152,7 @@ export function ComparePlayer({
         ctx,
         node,
         buffer.numberOfChannels,
-        layout,
+        nextLayout,
         mode
       );
       const offset = Math.min(Math.max(0, at), Math.max(0, buffer.duration - 0.05));
@@ -139,6 +160,9 @@ export function ComparePlayer({
       startedAtRef.current = ctx.currentTime;
       usingGraphRef.current = true;
       node.onended = () => {
+        if (graphRef.current?.source !== node) return;
+        disconnect();
+        graphRef.current = null;
         usingGraphRef.current = false;
         setIsPlaying(false);
         setPosition(0);
@@ -148,7 +172,7 @@ export function ComparePlayer({
       graphRef.current = { disconnect, source: node };
       rafRef.current = requestAnimationFrame(tickGraph);
     },
-    [ensureContext, fold, layout, stopGraph, tickGraph]
+    [ensureContext, stopGraph, tickGraph]
   );
 
   const playhead = useCallback(() => {
@@ -168,42 +192,51 @@ export function ComparePlayer({
       const wasPlaying = isPlaying;
       const nextUrl =
         next === 'original' ? originalUrl : next === 'alternate' ? alternateUrl : processedUrl;
+      const nextLayout = layoutFor(next);
+      const nextUsesGraph = (nextLayout === '5.1' || nextLayout === '7.1') && next !== 'original';
+
+      playGenRef.current += 1;
+      const gen = playGenRef.current;
+      stopGraph();
 
       setSource(next);
       if (nextUrl) audio.src = nextUrl;
       audio.currentTime = time;
       offsetRef.current = time;
 
-      const nextUsesGraph = surround && next !== 'original';
       if (!wasPlaying) {
-        stopGraph();
         if (!audio.paused) audio.pause();
         return;
       }
 
       if (nextUsesGraph && nextUrl) {
         audio.pause();
-        void playGraph(nextUrl, time).catch(() => {
+        void playGraph(nextUrl, time, foldRef.current, nextLayout, gen).catch(() => {
+          if (playGenRef.current !== gen) return;
+          stopGraph();
           setError('This browser cannot decode the surround render for headphone preview.');
           void audio.play().catch(() => setError('Playback failed'));
         });
       } else {
-        stopGraph();
         if (wasPlaying) void audio.play().catch(() => setError('Playback failed'));
       }
     },
     [
       alternateUrl,
       isPlaying,
+      layoutFor,
       originalUrl,
       playGraph,
       playhead,
       processedUrl,
       source,
       stopGraph,
-      surround,
     ]
   );
+
+  useEffect(() => {
+    if (source === 'alternate' && !alternateUrl) setSource('processed');
+  }, [alternateUrl, source]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -215,7 +248,10 @@ export function ComparePlayer({
       if (audio.duration > 0) setPosition(audio.currentTime / audio.duration);
     };
     const onLoaded = () => {
-      if (!usingGraphRef.current) setDuration(audio.duration);
+      if (!usingGraphRef.current) {
+        durationRef.current = audio.duration;
+        setDuration(audio.duration);
+      }
     };
     const onEnded = () => {
       setIsPlaying(false);
@@ -238,6 +274,7 @@ export function ComparePlayer({
 
   useEffect(
     () => () => {
+      playGenRef.current += 1;
       stopGraph();
       void ctxRef.current?.close();
     },
@@ -248,24 +285,25 @@ export function ComparePlayer({
     if (!surround) return;
     const Ctor = AudioContextCtor();
     if (!Ctor) {
-      setResolved(resolvePreviewFold(fold, layout, 2));
+      setResolved(resolvePreviewFold(fold, playbackLayout, 2));
       return;
     }
     try {
       const probe = new Ctor();
       setMaxChannels(probe.destination.maxChannelCount || 2);
-      setResolved(resolvePreviewFold(fold, layout, probe.destination.maxChannelCount || 2));
+      setResolved(resolvePreviewFold(fold, playbackLayout, probe.destination.maxChannelCount || 2));
       void probe.close();
     } catch {
-      setResolved(resolvePreviewFold(fold, layout, 2));
+      setResolved(resolvePreviewFold(fold, playbackLayout, 2));
     }
-  }, [fold, layout, surround]);
+  }, [fold, playbackLayout, surround]);
 
   const toggle = () => {
     const audio = audioRef.current;
     if (!audio) return;
 
     if (isPlaying) {
+      playGenRef.current += 1;
       if (usingGraphRef.current) {
         offsetRef.current = playhead();
         stopGraph();
@@ -280,12 +318,16 @@ export function ComparePlayer({
     const startAt = playhead();
     if (useGraph) {
       if (!audio.paused) audio.pause();
-      void playGraph(url, startAt)
+      const gen = (playGenRef.current += 1);
+      void playGraph(url, startAt, foldRef.current, playbackLayout, gen)
         .then(() => {
+          if (playGenRef.current !== gen) return;
           setError(null);
           setIsPlaying(true);
         })
         .catch(() => {
+          if (playGenRef.current !== gen) return;
+          stopGraph();
           void audio
             .play()
             .then(() => {
@@ -316,17 +358,20 @@ export function ComparePlayer({
     setCurrentTime(0);
     offsetRef.current = 0;
     if (usingGraphRef.current && isPlaying) {
-      void playGraph(url, 0).catch(() => undefined);
+      const gen = (playGenRef.current += 1);
+      void playGraph(url, 0, foldRef.current, playbackLayout, gen).catch(() => undefined);
     }
   };
 
   const changeFold = (next: PreviewFold) => {
     if (next === fold) return;
     const time = playhead();
+    foldRef.current = next;
     setFold(next);
     offsetRef.current = time;
     if (isPlaying && useGraph) {
-      void playGraph(url, time).catch(() => undefined);
+      const gen = (playGenRef.current += 1);
+      void playGraph(url, time, next, playbackLayout, gen).catch(() => undefined);
     }
   };
 
@@ -370,10 +415,10 @@ export function ComparePlayer({
             <button
               key={option}
               type="button"
-              aria-pressed={source === option}
+              aria-pressed={selected === option}
               onClick={() => switchSource(option)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                source === option
+                selected === option
                   ? 'bg-white text-slate-900'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
@@ -419,7 +464,7 @@ export function ComparePlayer({
             ))}
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
-            {previewFoldHint(resolved, layout)}
+            {previewFoldHint(resolved, playbackLayout)}
             {maxChannels >= 6
               ? ` This device reports ${maxChannels} output channels.`
               : ' This device reports a stereo output.'}
@@ -431,7 +476,7 @@ export function ComparePlayer({
         peaks={peaks}
         position={position}
         height={48}
-        gradient={source === 'original' ? ['#64748b', '#94a3b8'] : ['#22d3ee', '#a78bfa']}
+        gradient={selected === 'original' ? ['#64748b', '#94a3b8'] : ['#22d3ee', '#a78bfa']}
       />
 
       {error && <p className="mt-2 text-xs text-amber-300">{error}</p>}

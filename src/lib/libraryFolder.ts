@@ -132,7 +132,13 @@ async function collectTracks(
     if (shouldSkipName(name)) continue;
 
     if (entry.kind === 'file') {
-      const file = await (entry as FileSystemFileHandle).getFile();
+      let file: File;
+      try {
+        file = await (entry as FileSystemFileHandle).getFile();
+      } catch {
+        listing.skipped += 1;
+        continue;
+      }
       if (!isAudioFile(file)) {
         listing.skipped += 1;
         continue;
@@ -171,6 +177,21 @@ export function filterLibraryTracks(tracks: LibraryTrack[], query: string): Libr
 }
 
 /**
+ * Queue display names keep the album folder so two `01.flac` files do not
+ * collide on download or save-to-folder. `sanitiseDownloadName` still strips
+ * remaining path separators.
+ */
+export function libraryFileForQueue(track: LibraryTrack): File {
+  const name = track.relativePath.includes('/')
+    ? track.relativePath.replace(/\//g, ' – ')
+    : track.file.name;
+  return new File([track.file], name, {
+    type: track.file.type,
+    lastModified: track.file.lastModified,
+  });
+}
+
+/**
  * Remembers one music-library directory handle so a later visit can reopen it
  * without the full picker. Audio bytes are not stored here — only the handle.
  */
@@ -203,7 +224,10 @@ export class LibraryFolderStore {
         }
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('Could not open IndexedDB'));
+      request.onerror = () => {
+        this.connection = null;
+        reject(request.error ?? new Error('Could not open IndexedDB'));
+      };
     });
 
     return this.connection;
@@ -234,8 +258,8 @@ export class LibraryFolderStore {
       return row;
     });
 
-    this.session = stored ?? row;
-    return this.session;
+    this.session = row;
+    return stored ? row : null;
   }
 
   async get(): Promise<LibraryFolderRecord | null> {

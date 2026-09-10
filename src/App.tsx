@@ -46,7 +46,7 @@ import {
   UserPreset,
 } from './lib/presets';
 import { buildShareUrl, parseSettingsFromLocation, settingsFromLocation } from './lib/shareUrl';
-import { downloadBuffer, FolderFile, saveToFolder } from './lib/folderSave';
+import { downloadBuffer, FolderFile, pickSaveFolder, writeFilesToFolder } from './lib/folderSave';
 import { checkoutLineItems } from './lib/payments/checkout';
 import { jobIsEntitled, jobNeedsFullEncode, paidJobs } from './lib/payments/gates';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
@@ -60,6 +60,17 @@ function download(blob: Blob, filename: string): void {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function compareJobFor(job: Job, completed: Job[]): Job | undefined {
+  if (job.status !== 'complete' || !job.result) return undefined;
+  return completed.find(
+    (other) =>
+      other.id !== job.id &&
+      Boolean(other.result) &&
+      other.name === job.name &&
+      other.size === job.size
+  );
 }
 
 function initialOptions(): ProcessingOptions {
@@ -207,6 +218,9 @@ function App() {
   }, [options]);
 
   const saveCompletedToFolder = useCallback(async () => {
+    const picked = await pickSaveFolder();
+    if (picked.status === 'cancelled') return;
+
     const files: FolderFile[] = [];
     for (const job of paidCompleted) {
       if (!job.result) continue;
@@ -222,13 +236,27 @@ function App() {
       setNotice('Save to folder includes only paid files. Nothing in this batch is unlocked yet.');
       return;
     }
-    const result = await saveToFolder(files);
-    if (result.status === 'saved') {
-      setNotice(`Saved ${result.count} file${result.count === 1 ? '' : 's'} to the chosen folder.`);
-    } else if (result.status === 'unsupported') {
+
+    if (picked.status === 'picked' && picked.directory) {
+      const written = await writeFilesToFolder(picked.directory, files);
+      written.remaining.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
+      if (written.remaining.length === 0) {
+        setNotice(`Saved ${written.count} file${written.count === 1 ? '' : 's'} to the chosen folder.`);
+      } else if (written.count > 0) {
+        setNotice(
+          `Saved ${written.count} file${written.count === 1 ? '' : 's'}; the rest were downloaded. ${written.error ?? ''}`
+        );
+      } else {
+        setNotice(written.error ?? 'Could not save to that folder.');
+      }
+      return;
+    }
+
+    files.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
+    if (picked.status === 'unsupported') {
       setNotice('This browser has no folder picker, so files were downloaded instead.');
-    } else if (result.status === 'failed') {
-      setNotice(result.error ?? 'Could not save to that folder.');
+    } else {
+      setNotice(picked.error ?? 'Could not save to that folder, so files were downloaded instead.');
     }
   }, [entitlements, paidCompleted]);
 
@@ -306,6 +334,8 @@ function App() {
       setNotice('Stems stay locked until this file is paid.');
       return;
     }
+    const picked = await pickSaveFolder();
+    if (picked.status === 'cancelled') return;
     setStemsJobId(job.id);
     try {
       const data = new Uint8Array(await job.result.blob.arrayBuffer());
@@ -319,15 +349,25 @@ function App() {
         data: stem.data,
         mimeType: 'audio/wav',
       }));
-      const result = await saveToFolder(files);
-      if (result.status === 'cancelled') return;
-      if (result.status === 'saved') {
-        setNotice(`Wrote ${result.count} mono stems into the chosen folder.`);
-      } else if (result.status === 'unsupported') {
+      if (picked.status === 'picked' && picked.directory) {
+        const written = await writeFilesToFolder(picked.directory, files);
+        written.remaining.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
+        if (written.remaining.length === 0) {
+          setNotice(`Wrote ${written.count} mono stems into the chosen folder.`);
+        } else if (written.count > 0) {
+          setNotice(
+            `Wrote ${written.count} stems; the rest were downloaded. ${written.error ?? ''}`
+          );
+        } else {
+          setNotice(written.error ?? 'Stems downloaded instead of writing to a folder.');
+        }
+        return;
+      }
+      files.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
+      if (picked.status === 'unsupported') {
         setNotice('Folder picker unavailable — stems were downloaded as individual WAVs.');
-      } else if (result.status === 'failed') {
-        files.forEach((file) => downloadBuffer(file.data, file.filename, file.mimeType));
-        setNotice(result.error ?? 'Stems downloaded instead of writing to a folder.');
+      } else {
+        setNotice(picked.error ?? 'Stems downloaded instead of writing to a folder.');
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not export stems.');
@@ -538,13 +578,8 @@ function App() {
                     job={job}
                     batchOptions={options}
                     presets={presets}
-                    compareJob={
-                      job.status === 'complete' &&
-                      job.id === completed[completed.length - 1]?.id &&
-                      completed.length >= 2
-                        ? completed[completed.length - 2]
-                        : undefined
-                    }
+                    compareJob={compareJobFor(job, completed)}
+                    availableEncoders={engineInfo.encoders}
                     onRemove={queue.removeJob}
                     onRetry={queue.retry}
                     onOverride={queue.setJobOverride}

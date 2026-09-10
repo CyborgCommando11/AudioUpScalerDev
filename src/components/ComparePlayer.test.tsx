@@ -57,4 +57,36 @@ describe('ComparePlayer', () => {
     expect(screen.getByRole('button', { name: /Speakers/ })).toBeInTheDocument();
     expect(screen.getByText(/HRTF|ITU-R BS\.775|stereo output/i)).toBeInTheDocument();
   });
+
+  it('drops the alternate control and selection when that URL disappears', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ComparePlayer
+        originalUrl="blob:orig"
+        processedUrl="blob:a"
+        originalPeaks={[]}
+        processedPeaks={[]}
+        processedLabel="Film"
+        alternateUrl="blob:b"
+        alternatePeaks={[]}
+        alternateLabel="Music"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Music' }));
+    expect(screen.getByRole('button', { name: 'Music' })).toHaveAttribute('aria-pressed', 'true');
+
+    rerender(
+      <ComparePlayer
+        originalUrl="blob:orig"
+        processedUrl="blob:a"
+        originalPeaks={[]}
+        processedPeaks={[]}
+        processedLabel="Film"
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'Music' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Film' })).toHaveAttribute('aria-pressed', 'true');
+  });
 });

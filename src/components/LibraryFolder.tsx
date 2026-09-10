@@ -117,7 +117,7 @@ export function LibraryFolder({
             />
             <button
               type="button"
-              disabled={disabled || library.matchingTracks.length === 0}
+              disabled={disabled || library.busy || library.matchingTracks.length === 0}
               onClick={addMatching}
               className="flex items-center gap-2 rounded-xl bg-cyan-400/90 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
             >

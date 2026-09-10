@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   canRememberFolder,
   filterLibraryTracks,
+  libraryFileForQueue,
   LibraryFolderStore,
   libraryFolderStore as defaultStore,
   LibraryListing,
@@ -96,9 +97,19 @@ export function useLibraryFolder({
       }
 
       handleRef.current = result.handle;
+      setListing({ tracks: [], skipped: 0, truncated: false });
       setFolderName(result.handle.name);
-      await storeRef.current.remember(result.handle);
-      await applyListing(result.handle);
+      const remembered = await storeRef.current.remember(result.handle);
+      if (!remembered) {
+        setError('This folder is available in this tab, but the browser could not remember it.');
+      }
+      try {
+        await applyListing(result.handle);
+      } catch (cause) {
+        setListing({ tracks: [], skipped: 0, truncated: false });
+        setPhase('empty');
+        throw cause;
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not open that folder.');
     } finally {
@@ -147,7 +158,10 @@ export function useLibraryFolder({
     [filter, listing.tracks]
   );
 
-  const filesToAdd = useCallback((): File[] => matchingTracks.map((track: LibraryTrack) => track.file), [matchingTracks]);
+  const filesToAdd = useCallback(
+    (): File[] => matchingTracks.map((track: LibraryTrack) => libraryFileForQueue(track)),
+    [matchingTracks]
+  );
 
   return {
     available,

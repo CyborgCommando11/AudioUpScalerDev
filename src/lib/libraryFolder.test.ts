@@ -4,6 +4,7 @@ import {
   canRememberFolder,
   filterLibraryTracks,
   LIBRARY_FOLDER_ID,
+  libraryFileForQueue,
   LibraryFolderStore,
   listLibraryAudio,
   MAX_LIBRARY_TRACKS,
@@ -167,6 +168,25 @@ describe('listLibraryAudio', () => {
     expect(listing.truncated).toBe(false);
   });
 
+  it('skips an unreadable file and still lists the rest', async () => {
+    const listing = await listLibraryAudio(
+      directoryHandle('Music', {
+        'locked.flac': {
+          kind: 'file',
+          name: 'locked.flac',
+          getFile: async () => {
+            throw new DOMException('Permission denied', 'NotAllowedError');
+          },
+          isSameEntry: async () => false,
+        } as unknown as FileSystemFileHandle,
+        'ok.wav': fileHandle(audioFile('ok.wav', 'audio/wav')),
+      })
+    );
+
+    expect(listing.tracks.map((track) => track.relativePath)).toEqual(['ok.wav']);
+    expect(listing.skipped).toBe(1);
+  });
+
   it('accepts containers the browser leaves without a MIME type', async () => {
     const listing = await listLibraryAudio(
       directoryHandle('Music', {
@@ -190,6 +210,15 @@ describe('filterLibraryTracks', () => {
       'Album/live.flac',
     ]);
     expect(filterLibraryTracks(tracks, '  ')).toEqual(tracks);
+  });
+});
+
+describe('libraryFileForQueue', () => {
+  it('keeps album folders in the queued filename', () => {
+    const file = audioFile('live.flac', 'audio/flac');
+    const queued = libraryFileForQueue({ relativePath: 'Album/live.flac', file });
+    expect(queued.name).toBe('Album – live.flac');
+    expect(queued.type).toBe('audio/flac');
   });
 });
 
