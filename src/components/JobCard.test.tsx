@@ -123,7 +123,13 @@ describe('JobCard', () => {
 
     expect(screen.getByRole('button', { name: /Download locked/ })).toBeDisabled();
     expect(screen.getByText(/This is a free preview/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save to my cloud/ })).toBeDisabled();
+    const lockedCloud = screen.getByRole('button', { name: /Save to my cloud/ });
+    expect(lockedCloud).toBeDisabled();
+    expect(lockedCloud).toHaveAttribute('aria-describedby', 'job-1-entitlement');
+    expect(screen.getByRole('button', { name: /^Pay to download$/ })).toHaveAttribute(
+      'aria-describedby',
+      'job-1-entitlement'
+    );
 
     await user.click(screen.getByRole('button', { name: /^Pay to download$/ }));
     expect(onPay).toHaveBeenCalledTimes(1);
@@ -240,7 +246,7 @@ describe('JobCard', () => {
 
     expect(screen.getByText(/Uses the batch render settings/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Engine for track.mp3'), 'dialogue');
-    expect(onOverride).toHaveBeenCalledWith('job-1', expect.objectContaining({ preset: 'dialogue' }));
+    expect(onOverride).toHaveBeenCalledWith('job-1', { preset: 'dialogue' });
   });
 
   it('lets a failed job go back into the queue', async () => {

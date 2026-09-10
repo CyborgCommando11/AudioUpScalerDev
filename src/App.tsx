@@ -16,6 +16,7 @@ import { EngineBadge } from './components/EngineBadge';
 import { CloudWizard } from './components/CloudWizard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
+import { PrivacyPanel } from './components/PrivacyPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useJobQueue } from './hooks/useJobQueue';
 import { useCloudLibrary } from './hooks/useCloudLibrary';
@@ -93,6 +94,9 @@ function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [stemsJobId, setStemsJobId] = useState<string | null>(null);
+  const [privacyOpen, setPrivacyOpen] = useState(
+    () => typeof window !== 'undefined' && window.location.hash === '#privacy'
+  );
 
   const [authEmail, setAuthEmail] = useState('');
   const entitlements = useEntitlements();
@@ -169,6 +173,21 @@ function App() {
 
   const queue = useJobQueue({ options, onCompleted: recordHistory, isEntitled: isJobEntitled });
 
+  useEffect(() => {
+    const syncPrivacy = () => setPrivacyOpen(window.location.hash === '#privacy');
+    syncPrivacy();
+    window.addEventListener('hashchange', syncPrivacy);
+    return () => window.removeEventListener('hashchange', syncPrivacy);
+  }, []);
+
+  const closePrivacy = useCallback(() => {
+    setPrivacyOpen(false);
+    if (window.location.hash === '#privacy') {
+      const url = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState(null, '', url);
+    }
+  }, []);
+
   useEffect(() => audioEngine.subscribe(setEngineInfo), []);
   useEffect(() => warmEngineWhenIdle(), []);
   useEffect(() => void refreshHistory(), [refreshHistory]);
@@ -176,13 +195,23 @@ function App() {
   useEffect(() => savePresets(presets), [presets]);
 
   const refreshEntitlements = entitlements.refresh;
+  const entitlementFingerprint = queue.jobs
+    .filter((job) => job.queueUseId && job.fileIdentity)
+    .map((job) => `${job.queueUseId}:${job.fileIdentity}`)
+    .sort()
+    .join('|');
   useEffect(() => {
-    const ids = queue.jobs
-      .filter((job) => job.queueUseId && job.fileIdentity)
-      .map((job) => ({ queueUseId: job.queueUseId, fileIdentity: job.fileIdentity as string }));
+    const ids = entitlementFingerprint
+      .split('|')
+      .filter(Boolean)
+      .map((entry) => {
+        const [queueUseId, fileIdentity] = entry.split(':');
+        return { queueUseId, fileIdentity };
+      })
+      .filter((entry) => entry.queueUseId && entry.fileIdentity);
     if (ids.length === 0) return;
     void refreshEntitlements(ids);
-  }, [queue.jobs, refreshEntitlements]);
+  }, [entitlementFingerprint, refreshEntitlements, entitlements.userId]);
 
   useEffect(() => {
     const applyFromUrl = () => {
@@ -469,11 +498,12 @@ function App() {
                 Audio<span className="gradient-text">UpScaler</span>
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
-                Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
-                your browser. Preview a track for free; each full download is a separate payment
-                for that file. After that file&apos;s purchase you may optionally save the paid
-                render to your cloud — never preview files, never to Stripe. Recipes, share URLs,
-                folder export and a remembered music library stay on this device.
+                Upmix stereo to 4.0, 5.0, 5.1 or 7.1 and re-encode to high resolution lossless —
+                entirely in your browser. Preview a track for free; each full download is a
+                separate payment for that file. After that file&apos;s purchase you may optionally
+                save the paid render to your cloud — never preview files, never to Stripe.
+                Recipes, share URLs, folder export and a remembered music library stay on this
+                device.
               </p>
             </div>
           </div>
@@ -552,6 +582,9 @@ function App() {
           </div>
         )}
 
+        {privacyOpen ? (
+          <PrivacyPanel onClose={closePrivacy} />
+        ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="space-y-6">
             <section className="panel p-6">
@@ -689,7 +722,16 @@ function App() {
               mode={historyMode}
               downloadableIds={storedRenders}
               entitledIds={
-                new Set(history.filter((entry) => entry.entitled).map((entry) => entry.id))
+                new Set(
+                  history
+                    .filter((entry) => {
+                      if (entry.queue_use_id && entry.file_identity) {
+                        return entitlements.isEntitled(entry.queue_use_id, entry.file_identity);
+                      }
+                      return Boolean(entry.entitled);
+                    })
+                    .map((entry) => entry.id)
+                )
               }
               onDownload={downloadFromHistory}
               onClear={async () => {
@@ -726,6 +768,7 @@ function App() {
                 onChange={(patch) => setOptions((current) => ({ ...current, ...patch }))}
                 disabled={queue.isProcessing}
                 availableEncoders={engineInfo.encoders}
+                availableFilters={engineInfo.filters}
                 totalDurationSeconds={queue.plannedDurationSeconds}
                 presets={presets}
                 onSavePreset={(name) => {
@@ -745,12 +788,19 @@ function App() {
             </section>
           </aside>
         </div>
+        )}
 
         <footer className="mt-12 border-t border-white/5 pt-6 text-center text-xs text-slate-600">
           <p>
             Powered by FFmpeg compiled to WebAssembly. Preview stays on this device. Audio is
             never sent to Stripe. After a per-file purchase you may opt in to store that paid
-            render in your cloud. Preview files never upload.
+            render in your cloud. Preview files never upload.{' '}
+            <a
+              href="#privacy"
+              className="text-slate-400 underline underline-offset-2 hover:text-cyan-300"
+            >
+              Privacy
+            </a>
           </p>
         </footer>
       </div>

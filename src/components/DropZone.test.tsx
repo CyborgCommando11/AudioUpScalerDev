@@ -12,7 +12,7 @@ describe('DropZone', () => {
     render(<DropZone onFiles={onFiles} />);
 
     const files = [audioFile('a.mp3'), audioFile('b.flac', '')];
-    fireEvent.drop(screen.getByRole('button', { name: 'Add audio files' }), {
+    fireEvent.drop(screen.getByRole('button', { name: /Add audio files/ }), {
       dataTransfer: { files },
     });
 
@@ -24,7 +24,7 @@ describe('DropZone', () => {
     render(<DropZone onFiles={onFiles} />);
 
     const music = audioFile('track.wav', 'audio/wav');
-    fireEvent.drop(screen.getByRole('button', { name: 'Add audio files' }), {
+    fireEvent.drop(screen.getByRole('button', { name: /Add audio files/ }), {
       dataTransfer: {
         files: [music, new File(['x'], 'notes.txt', { type: 'text/plain' })],
       },
@@ -36,7 +36,7 @@ describe('DropZone', () => {
 
   it('highlights the target while dragging', () => {
     render(<DropZone onFiles={vi.fn()} />);
-    const zone = screen.getByRole('button', { name: 'Add audio files' });
+    const zone = screen.getByRole('button', { name: /Add audio files/ });
 
     fireEvent.dragOver(zone);
     expect(screen.getByText('Drop to add to the queue')).toBeInTheDocument();
@@ -49,7 +49,7 @@ describe('DropZone', () => {
     const onFiles = vi.fn();
     render(<DropZone onFiles={onFiles} disabled />);
 
-    fireEvent.drop(screen.getByRole('button', { name: 'Add audio files' }), {
+    fireEvent.drop(screen.getByRole('button', { name: /Add audio files/ }), {
       dataTransfer: { files: [audioFile('a.mp3')] },
     });
 
@@ -86,7 +86,7 @@ describe('DropZone', () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const click = vi.spyOn(input, 'click');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add audio files' }));
+    fireEvent.click(screen.getByRole('button', { name: /Add audio files/ }));
 
     expect(click).toHaveBeenCalledTimes(1);
     expect(onFiles).not.toHaveBeenCalled();

@@ -1,10 +1,12 @@
 # AudioUpScaler
 
-Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution lossless audio — entirely in the browser. FFmpeg is compiled to WebAssembly and runs in a worker, so audio files never leave the device.
+Upmix stereo tracks to 4.0, 5.0, 5.1 or 7.1 surround and re-encode them to high resolution lossless audio — entirely in the browser. FFmpeg is compiled to WebAssembly and runs in a worker, so audio files never leave the device.
 
 ## Features
 
-- **Surround upmixing** from any stereo or mono source to 5.1 or 7.1, with engines that trade simplicity for spatial realism — Direct, Matrix, Cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-managed Direct, Downmix-safe, Passthrough remix, and Custom.
+- **Surround upmixing** from any stereo or mono source to 4.0, 5.0, 5.1 or 7.1, with engines that trade simplicity for spatial realism — Direct, Matrix, Cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-managed Direct, Downmix-safe, Passthrough remix, and Custom.
+- **House curve** — optional 3-band parametric EQ (and a simple REW-style import) applied before the upmix when the wasm core has `equalizer`.
+- **Privacy** — an in-app panel that states what never leaves the device versus what leaves after a per-file purchase and an opt-in My Cloud save.
 - **Spatial fine-tuning mix desk** — front width, centre extract, independent rear/side level and delay, separate surround HPF/LPF, optional front HPF, polarity invert, surround `aecho`, LFE slope, and named snapshots (Film, Music, Night, Dialogue, Club).
 - **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC, Opus and MP3.
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
@@ -18,7 +20,7 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Named recipes** — save engine + spatial desk + codec in this browser and apply them as a single patch. Copy a share URL that holds settings only, never audio.
 - **Save to folder** for album batches (`showDirectoryPicker`), with a download fallback when the picker is missing.
 - **Remembered music folder** — pick a library directory; this browser stores the handle and can re-open it later with `queryPermission` / `requestPermission` instead of the full picker. Browse and filter audio (including one album subfolder) into the queue. The file input stays as the fallback when File System Access is missing.
-- **Channel stems** — export 6 or 8 mono WAVs from a completed 5.1 / 7.1 render for a DAW.
+- **Channel stems** — export mono WAVs from a completed 4.0 / 5.0 / 5.1 / 7.1 render for a DAW.
 - **Metadata copy** — title, album and (when present) cover art are mapped into FLAC / ALAC / M4A.
 - **Headphone and speaker preview** — HRTF fold for headphones, or discrete 5.1 / 7.1 when the OS device reports enough channels.
 - **Per-track overrides** — one file in a batch can use a different engine or recipe than the desk.
@@ -65,10 +67,10 @@ The cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-man
 
 | Codec | Lossless | Widest layout | Sample rates | Notes |
 | --- | --- | --- | --- | --- |
-| FLAC | yes | 7.1 | up to 192 kHz | 16 or 24-bit, compression level 8 |
-| ALAC | yes | 5.1 | up to 192 kHz | The FFmpeg ALAC encoder has no standard 7.1 layout |
-| WAV (PCM) | yes | 7.1 | up to 192 kHz | 16, 24 or 32-bit |
-| AAC | no | 7.1 | up to 96 kHz | 128–768 kbps |
+| FLAC | yes | 7.1 | up to 192 kHz | 16 or 24-bit, compression level 8; 4.0 and 5.0 (no LFE) |
+| ALAC | yes | 5.1 | up to 192 kHz | Also 4.0 / 5.0. The FFmpeg ALAC encoder has no standard 7.1 layout |
+| WAV (PCM) | yes | 7.1 | up to 192 kHz | 16, 24 or 32-bit; 4.0 and 5.0 |
+| AAC | no | 7.1 | up to 96 kHz | 128–768 kbps; 4.0 and 5.0 |
 | MP3 | no | stereo | up to 48 kHz | 128–320 kbps |
 
 Opus is deliberately absent: `libopus` is registered in the ffmpeg.wasm 0.12.6 core but traps with `memory access out of bounds` on any encode, including plain stereo, so offering it would only ever produce a failed render.

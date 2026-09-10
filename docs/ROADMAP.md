@@ -57,7 +57,7 @@ Shipped on `agent/upmix-engines-26a1`. Existing Direct / Matrix / Cinematic engi
 | Passthrough remix | Skip the stereo fold; remap the source layout to the target. |
 | Custom | Cinematic graph with every spatial control unlocked. |
 
-4.0 and 5.0 layouts remain a maybe.
+4.0 and 5.0 layouts shipped in Slice H.
 
 ---
 
@@ -139,6 +139,17 @@ Deploy checklist: [`docs/MY_CLOUD.md`](MY_CLOUD.md). A live hosted upload needs 
 
 ---
 
+## Slice H — Layouts, house curve, privacy (done)
+
+Shipped on `agent/layouts-eq-privacy-26a1`. Still local-first; per-file payments unchanged.
+
+- **4.0 and 5.0** — no LFE, no side surrounds. Codec tables, filter graphs, meters, stems, HRTF positions, and settings all carry them. Skip 5.1.2 / Atmos.
+- **Parametric EQ / house curve** — 3-band low / mid / high in `src/audio/eq.ts` using FFmpeg `equalizer`. Optional REW-style text import (`firequalizer` when present, otherwise extra peaking bands). The engine probes `-filters` the same way it probes encoders; the desk disables EQ with a hint when `equalizer` is missing.
+- **Privacy panel** — footer link to `#privacy`. Honest copy: what never leaves the device vs what leaves after a per-file purchase + My Cloud opt-in. No dark patterns, no required account to preview.
+- **Accessibility** — DropZone names Enter / Space; Pay / Save to my cloud / lock controls are described as locked vs paid.
+
+---
+
 ## Other ideas
 
 - **Watermark-free previews** that are simply truncated (preferred) vs an audible watermark.
@@ -148,10 +159,7 @@ Deploy checklist: [`docs/MY_CLOUD.md`](MY_CLOUD.md). A live hosted upload needs 
 - Credits that apply to long 192 kHz 7.1 encodes (CPU time is real).
 - Team workspace: shared recipes, not shared audio, unless every member is entitled.
 - Preset marketplace (JSON only).
-- Optional EQ / house-curve import.
 - Desktop Tauri shell later if WASM memory remains the wall.
-- Accessibility: keyboard DropZone, screen-reader entitlement state.
-- Privacy page: what never leaves the device vs what leaves after opt-in.
 - Abuse: preview looping to reconstruct a full track — accept residual risk; do not DRM the WAV.
 
 ---
@@ -167,3 +175,4 @@ Deploy checklist: [`docs/MY_CLOUD.md`](MY_CLOUD.md). A live hosted upload needs 
 | E | Remembered folder works (picker, persisted handle, permission restore, filter into the queue). A media-server plugin stays optional and later. |
 | F | Preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. See [`docs/PAYMENTS.md`](PAYMENTS.md). |
 | G | A file may opt in to hosted or BYO cloud only after **that file’s** purchase; preview files never upload; local download still works when sync fails. |
+| H | 4.0 / 5.0 (no LFE, no sides) encode and meter; 3-band EQ plus optional REW import when the wasm core has `equalizer`; privacy panel from the footer; Pay / Save / lock announce paid vs locked. |

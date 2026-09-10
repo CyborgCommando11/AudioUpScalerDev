@@ -290,10 +290,7 @@ export function JobCard({
                 aria-label={`Engine for ${job.name}`}
                 value={liveOptions.preset}
                 onChange={(event) =>
-                  onOverride(job.id, {
-                    ...job.optionsOverride,
-                    preset: event.target.value as UpmixPresetId,
-                  })
+                  onOverride(job.id, { preset: event.target.value as UpmixPresetId })
                 }
               >
                 {UPMIX_PRESET_ORDER.map((id) => (
@@ -370,9 +367,21 @@ export function JobCard({
           <ConversionSummary job={job} />
 
           {downloadLocked && (
-            <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+            <p
+              id={`${job.id}-entitlement`}
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+            >
               This is a free preview — the full file is locked until this track is paid. Paying does
               not unlock other files in the batch.
+            </p>
+          )}
+          {!downloadLocked && (
+            <p id={`${job.id}-entitlement`} className="sr-only">
+              {needsFullEncode
+                ? 'This file is paid. The current result is still a preview and cannot be saved to the cloud.'
+                : 'This file is paid. Download and Save to my cloud are available.'}
             </p>
           )}
 
@@ -433,27 +442,32 @@ export function JobCard({
                   <button
                     type="button"
                     disabled
+                    aria-disabled="true"
+                    aria-describedby={`${job.id}-entitlement`}
                     title="Save to my cloud is locked until this file is paid. Preview files never upload."
                     data-testid="cloud-locked"
                     className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
                   >
-                    <Lock className="h-4 w-4" />
+                    <Lock className="h-4 w-4" aria-hidden />
                     Save to my cloud
                   </button>
                   <button
                     type="button"
                     disabled
+                    aria-disabled="true"
+                    aria-describedby={`${job.id}-entitlement`}
                     aria-label={`Download locked for ${job.name}`}
                     data-testid="download-locked"
                     className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-slate-500 disabled:cursor-not-allowed"
                   >
-                    <Lock className="h-4 w-4" />
+                    <Lock className="h-4 w-4" aria-hidden />
                     Download locally
                   </button>
                   {onPay && (
                     <button
                       type="button"
                       onClick={() => onPay(job)}
+                      aria-describedby={`${job.id}-entitlement`}
                       className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
                     >
                       Pay to download
@@ -475,11 +489,13 @@ export function JobCard({
                   <button
                     type="button"
                     disabled
+                    aria-disabled="true"
+                    aria-describedby={`${job.id}-entitlement`}
                     title="Preview files never upload. Encode the full file first."
                     data-testid="cloud-preview-locked"
                     className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
                   >
-                    <Lock className="h-4 w-4" />
+                    <Lock className="h-4 w-4" aria-hidden />
                     Save to my cloud
                   </button>
                   <button
@@ -502,6 +518,8 @@ export function JobCard({
                         : 'Uploads the paid full render you chose to store. Never preview files.'
                     }
                     data-testid="save-to-cloud"
+                    aria-describedby={`${job.id}-entitlement`}
+                    aria-disabled={cloudLocked || cloudStatus === 'uploading'}
                     onClick={() => onSaveToCloud?.(job)}
                     className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -516,6 +534,7 @@ export function JobCard({
                     type="button"
                     onClick={() => onDownload(job)}
                     data-testid="download-ready"
+                    aria-describedby={`${job.id}-entitlement`}
                     className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
                   >
                     <Download className="h-4 w-4" />

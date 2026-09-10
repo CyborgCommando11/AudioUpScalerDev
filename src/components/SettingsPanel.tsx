@@ -9,12 +9,14 @@ import {
   Layers,
   Link2,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
   Wand2,
 } from 'lucide-react';
 import { LayoutId, ProcessingOptions } from '../types/audio';
+import { eqIsAvailable, parseHouseCurve } from '../audio/eq';
 import {
   allSpatialResetPatch,
   engineHint,
@@ -51,6 +53,7 @@ interface SettingsPanelProps {
   onChange: (patch: Partial<ProcessingOptions>) => void;
   disabled?: boolean;
   availableEncoders?: string[] | null;
+  availableFilters?: string[] | null;
   totalDurationSeconds?: number;
   presets?: UserPreset[];
   onSavePreset?: (name: string) => void;
@@ -151,6 +154,7 @@ export function SettingsPanel({
   onChange,
   disabled = false,
   availableEncoders,
+  availableFilters,
   totalDurationSeconds = 0,
   presets = [],
   onSavePreset,
@@ -161,12 +165,15 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [eqImportError, setEqImportError] = useState<string | null>(null);
   const [presetName, setPresetName] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
+  const eqImportRef = useRef<HTMLInputElement>(null);
   const importGenRef = useRef(0);
 
   const codec = CODECS[options.codec];
-  const issues = validateOptions(options, availableEncoders);
+  const issues = validateOptions(options, availableEncoders, availableFilters);
+  const eqReady = eqIsAvailable(availableFilters);
   const patch = onChange;
   const spatial = (next: Partial<ProcessingOptions>) =>
     patch({ ...next, spatialSnapshotId: null });
@@ -277,7 +284,7 @@ export function SettingsPanel({
           <Layers className="h-4 w-4 text-cyan-300" />
           Output layout
         </h3>
-        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Output layout">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Output layout">
           {LAYOUT_ORDER.map((id: LayoutId) => {
             const layout = LAYOUTS[id];
             const active = options.layout === id;
@@ -306,6 +313,125 @@ export function SettingsPanel({
             );
           })}
         </div>
+      </section>
+
+      <section>
+        <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+          <SlidersHorizontal className="h-4 w-4 text-amber-300" />
+          House curve
+        </h3>
+        {!eqReady ? (
+          <p
+            role="status"
+            className="rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+          >
+            This FFmpeg build does not include the <code>equalizer</code> filter, so the house
+            curve stays off. Preview and encode still work without it.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <label className="flex items-start gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={options.eqEnabled}
+                disabled={disabled}
+                aria-label={options.eqEnabled ? 'House curve on' : 'House curve off'}
+                onChange={(event) => patch({ eqEnabled: event.target.checked })}
+              />
+              <span>
+                Apply a 3-band parametric EQ before the upmix.
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  Off by default. Gains of 0 dB are skipped. An imported REW-style table is
+                  optional.
+                </span>
+              </span>
+            </label>
+            <fieldset disabled={disabled || !options.eqEnabled} className="space-y-3">
+              <legend className="sr-only">Parametric bands</legend>
+              <Slider
+                label="Low"
+                value={options.eqLowDb}
+                min={-18}
+                max={18}
+                step={0.5}
+                suffix=" dB"
+                disabled={disabled || !options.eqEnabled}
+                hint={`${Math.round(options.eqLowHz)} Hz`}
+                onChange={(value) => patch({ eqLowDb: value })}
+              />
+              <Slider
+                label="Mid"
+                value={options.eqMidDb}
+                min={-18}
+                max={18}
+                step={0.5}
+                suffix=" dB"
+                disabled={disabled || !options.eqEnabled}
+                hint={`${Math.round(options.eqMidHz)} Hz`}
+                onChange={(value) => patch({ eqMidDb: value })}
+              />
+              <Slider
+                label="High"
+                value={options.eqHighDb}
+                min={-18}
+                max={18}
+                step={0.5}
+                suffix=" dB"
+                disabled={disabled || !options.eqEnabled}
+                hint={`${Math.round(options.eqHighHz)} Hz`}
+                onChange={(value) => patch({ eqHighDb: value })}
+              />
+            </fieldset>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={disabled || !options.eqEnabled}
+                onClick={() => eqImportRef.current?.click()}
+                className="rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-40"
+              >
+                Import REW / text curve
+              </button>
+              {options.eqCurve && options.eqCurve.length > 0 && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => patch({ eqCurve: null })}
+                  className="rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-40"
+                >
+                  Clear imported curve ({options.eqCurve.length} points)
+                </button>
+              )}
+              <input
+                ref={eqImportRef}
+                type="file"
+                accept=".txt,.csv,.frd,.txt,.dat,text/plain"
+                className="hidden"
+                aria-hidden
+                tabIndex={-1}
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    patch({ eqEnabled: true, eqCurve: parseHouseCurve(text) });
+                    setEqImportError(null);
+                  } catch (error) {
+                    setEqImportError(
+                      error instanceof Error ? error.message : 'Could not read that curve.'
+                    );
+                  }
+                }}
+              />
+            </div>
+            {eqImportError && (
+              <p role="status" className="text-[11px] text-amber-200">
+                {eqImportError}
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       {showUpmixControls && (

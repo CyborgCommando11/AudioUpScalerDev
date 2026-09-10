@@ -52,7 +52,7 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
       <button
         type="button"
         disabled={disabled}
-        aria-label="Add audio files"
+        aria-label="Add audio files. Press Enter or Space to browse, or drop files here."
         onClick={openPicker}
         onDragOver={(event) => {
           event.preventDefault();
@@ -91,8 +91,8 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
             {isDragging ? 'Drop to add to the queue' : 'Drop audio files here'}
           </p>
           <p className="mt-1 text-sm text-slate-400">
-            or <span className="font-medium text-cyan-300">browse your library</span> — MP3, WAV,
-            FLAC, M4A, OGG, Opus and more
+            or <span className="font-medium text-cyan-300">browse your library</span> — keyboard
+            Enter / Space opens the picker. MP3, WAV, FLAC, M4A, OGG, Opus and more
           </p>
         </div>
       </button>

@@ -69,6 +69,28 @@ describe('SettingsPanel', () => {
     expect(screen.getByText(/not compiled into this FFmpeg build/i)).toBeInTheDocument();
   });
 
+  it('offers 4.0 and 5.0 layouts as patches', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /4.0 Surround/ }));
+    await user.click(screen.getByRole('button', { name: /5.0 Surround/ }));
+    expect(onChange).toHaveBeenNthCalledWith(1, { layout: '4.0' });
+    expect(onChange).toHaveBeenNthCalledWith(2, { layout: '5.0' });
+  });
+
+  it('emits house-curve patches and explains a missing equalizer filter', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByLabelText('House curve off'));
+    expect(onChange).toHaveBeenCalledWith({ eqEnabled: true });
+
+    renderPanel({ eqEnabled: true }, { availableFilters: ['volume'] });
+    expect(screen.getByText(/does not include the/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('House curve on')).not.toBeInTheDocument();
+  });
+
   it('hides the upmix engine when the target is stereo', () => {
     renderPanel({ layout: 'stereo' });
     expect(screen.queryByText('Upmix engine')).not.toBeInTheDocument();
