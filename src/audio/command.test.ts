@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFFmpegArgs,
   buildFilterGraph,
+  parseDurationFromLog,
   parseEncoderList,
   parseSourceStream,
   parseTimeFromLog,
@@ -26,11 +27,20 @@ describe('buildFilterGraph', () => {
     expect(graph.value).toContain('join=inputs=5:channel_layout=7.1');
   });
 
-  it('halves the delay on the side pair so it sits in front of the rears', () => {
-    const graph = buildFilterGraph(base({ preset: 'cinematic', surroundDelayMs: 20 }));
+  it('uses independent rear and side delays instead of hardcoding half', () => {
+    const graph = buildFilterGraph(
+      base({ preset: 'cinematic', rearDelayMs: 20, sideDelayMs: 10, surroundDelayMs: 20 })
+    );
 
     expect(graph.value).toContain('adelay=20|20:all=1[back]');
     expect(graph.value).toContain('adelay=10|10:all=1[side]');
+  });
+
+  it('defaults to 18 ms rear and 9 ms side delay', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic' }));
+
+    expect(graph.value).toContain('adelay=18|18:all=1[back]');
+    expect(graph.value).toContain('adelay=9|9:all=1[side]');
   });
 
   it('drops the side branch for a 5.1 target', () => {
@@ -49,6 +59,27 @@ describe('buildFilterGraph', () => {
     expect(graph.value).toContain('SR=0.6*c1-0.6*c0');
   });
 
+  it('lets the matrix pan use independent side level, extract and polarity', () => {
+    const graph = buildFilterGraph(
+      base({
+        preset: 'matrix',
+        layout: '7.1',
+        rearLevel: 0.4,
+        sideLevel: 0.8,
+        centerExtract: 1,
+        frontWidth: 1,
+        surroundPhaseInvert: true,
+      })
+    );
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toContain('FL=0.5*c0-0.5*c1');
+    expect(graph.value).toContain('BL=0.4*c1-0.4*c0');
+    expect(graph.value).toContain('SL=0.8*c1-0.8*c0');
+    expect(graph.value).not.toContain('aecho=');
+    expect(graph.value).not.toContain('adelay=');
+  });
+
   it('duplicates the front pair for the direct preset and leaves the LFE silent', () => {
     const graph = buildFilterGraph(base({ preset: 'direct', layout: '7.1' }));
 
@@ -62,6 +93,37 @@ describe('buildFilterGraph', () => {
 
     expect(graph.kind).toBe('af');
     expect(graph.value).toBe('aformat=channel_layouts=stereo');
+  });
+
+  it('applies independent rear and side levels and delays', () => {
+    const graph = buildFilterGraph(
+      base({ preset: 'cinematic', rearLevel: 0.4, sideLevel: 0.9, rearDelayMs: 30, sideDelayMs: 5 })
+    );
+
+    expect(graph.value).toContain('volume=0.4,adelay=30|30:all=1[back]');
+    expect(graph.value).toContain('volume=0.9,adelay=5|5:all=1[side]');
+  });
+
+  it('can invert surround polarity, add echo, and split LFE / surround filters', () => {
+    const graph = buildFilterGraph(
+      base({
+        preset: 'cinematic',
+        surroundPhaseInvert: true,
+        surroundEchoMs: 50,
+        surroundHpfHz: 180,
+        surroundLpfHz: 8000,
+        frontHpfHz: 90,
+        lfeSlope: 24,
+        lfeCrossoverHz: 100,
+      })
+    );
+
+    expect(graph.value).toContain('c0=c1-c0');
+    expect(graph.value).toContain('aecho=1:0.88:50:0.4');
+    expect(graph.value).toContain('highpass=f=180');
+    expect(graph.value).toContain('lowpass=f=8000');
+    expect(graph.value).toContain('highpass=f=90');
+    expect(graph.value.match(/lowpass=f=100:poles=2/g)?.length).toBe(2);
   });
 
   it('inserts loudnorm before the upmix when normalising', () => {
@@ -145,6 +207,22 @@ describe('parseTimeFromLog', () => {
 
   it('returns null for unrelated lines', () => {
     expect(parseTimeFromLog('Press [q] to stop')).toBeNull();
+  });
+});
+
+describe('parseDurationFromLog', () => {
+  it('reads the input Duration banner', () => {
+    expect(
+      parseDurationFromLog('  Duration: 00:03:45.12, start: 0.023220, bitrate: 320 kb/s')
+    ).toBeCloseTo(225.12, 5);
+  });
+
+  it('ignores unknown durations', () => {
+    expect(parseDurationFromLog('  Duration: N/A, start: 0.000000, bitrate: N/A')).toBeNull();
+  });
+
+  it('returns null for unrelated lines', () => {
+    expect(parseDurationFromLog('Stream #0:0: Audio: flac, 44100 Hz, stereo')).toBeNull();
   });
 });
 

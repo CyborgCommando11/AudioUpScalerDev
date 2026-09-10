@@ -1,5 +1,16 @@
 import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
+import {
+  differenceGains,
+  formatStereo,
+  frontGains,
+  frontPanFilter,
+  isIdentityFront,
+  lfeLowpassChain,
+  midGains,
+  pickSpatial,
+  surroundEchoFilter,
+} from './spatial';
 
 export interface FilterGraph {
   /** `af` is a linear chain, `filter_complex` needs an explicit output label. */
@@ -10,86 +21,113 @@ export interface FilterGraph {
 
 const OUT_LABEL = '[aout]';
 
-/** Formats a coefficient without trailing zeroes so filter strings stay readable. */
-function coef(value: number): string {
-  return String(Math.round(value * 10000) / 10000);
-}
-
 function loudnormFilter(options: ProcessingOptions): string | null {
   if (!options.normalize) return null;
   return `loudnorm=I=${options.targetLufs}:TP=-1.5:LRA=11`;
 }
 
+function chain(parts: Array<string | null | undefined | false>): string {
+  return parts.filter((part): part is string => Boolean(part)).join(',');
+}
+
+function delayFilter(ms: number): string {
+  const delay = Math.max(0, Math.round(ms));
+  return `adelay=${delay}|${delay}:all=1`;
+}
+
+function volumeFilter(gain: number): string {
+  return `volume=${String(Math.round(gain * 10000) / 10000)}`;
+}
+
 function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
-  const center = coef(options.centerLevel / 2);
-  const surround = coef(options.surroundLevel);
-  const lfe = coef(options.lfeLevel / 2);
+  const spatial = pickSpatial(options);
   const silentLfe = options.preset === 'direct';
+  const invert = spatial.surroundPhaseInvert && options.preset !== 'direct';
+  const rear = differenceGains(spatial.rearLevel, invert);
+  const side = differenceGains(spatial.sideLevel, invert);
+  const { fl, fr } = frontGains(spatial);
+  const fronts =
+    options.preset === 'direct' || isIdentityFront(spatial)
+      ? { fl: 'c0', fr: 'c1' }
+      : { fl: formatStereo(fl), fr: formatStereo(fr) };
 
   const channels: string[] = [
-    'FL=c0',
-    'FR=c1',
-    `FC=${center}*c0+${center}*c1`,
-    silentLfe ? 'LFE=0*c0' : `LFE=${lfe}*c0+${lfe}*c1`,
+    `FL=${fronts.fl}`,
+    `FR=${fronts.fr}`,
+    `FC=${formatStereo(midGains(spatial.centerLevel))}`,
+    silentLfe ? 'LFE=0*c0' : `LFE=${formatStereo(midGains(spatial.lfeLevel))}`,
   ];
 
-  const [backLeft, backRight] =
-    options.preset === 'direct'
-      ? ['BL=c0', 'BR=c1']
-      : [
-          `BL=${surround}*c0-${surround}*c1`,
-          `BR=${surround}*c1-${surround}*c0`,
-        ];
-
-  channels.push(backLeft, backRight);
+  if (options.preset === 'direct') {
+    channels.push('BL=c0', 'BR=c1');
+  } else {
+    channels.push(`BL=${formatStereo(rear.left)}`, `BR=${formatStereo(rear.right)}`);
+  }
 
   if (layout === '7.1') {
-    channels.push(
-      options.preset === 'direct'
-        ? 'SL=c0'
-        : `SL=${surround}*c0-${surround}*c1`,
-      options.preset === 'direct'
-        ? 'SR=c1'
-        : `SR=${surround}*c1-${surround}*c0`
-    );
+    if (options.preset === 'direct') {
+      channels.push('SL=c0', 'SR=c1');
+    } else {
+      channels.push(`SL=${formatStereo(side.left)}`, `SR=${formatStereo(side.right)}`);
+    }
   }
 
   return `pan=${LAYOUTS[layout].ffmpegLayout}|${channels.join('|')}`;
 }
 
+function surroundDecorrelation(invert: boolean): string {
+  const pair = differenceGains(1, invert);
+  return `pan=stereo|c0=${formatStereo(pair.left)}|c1=${formatStereo(pair.right)}`;
+}
+
+function surroundTone(spatial: ReturnType<typeof pickSpatial>): string {
+  const hpf = Math.round(spatial.surroundHpfHz);
+  const lpf = Math.round(spatial.surroundLpfHz);
+  return chain([
+    hpf > 0 ? `highpass=f=${hpf}` : null,
+    lpf > 0 ? `lowpass=f=${lpf}` : null,
+    surroundEchoFilter(spatial),
+  ]);
+}
+
 function cinematicGraph(layout: LayoutId, options: ProcessingOptions): string {
-  const center = coef(options.centerLevel / 2);
-  const lfeGain = coef(options.lfeLevel / 2);
-  const surround = coef(options.surroundLevel);
-  const crossover = Math.round(options.lfeCrossoverHz);
-  const backDelay = Math.max(0, Math.round(options.surroundDelayMs));
-  const sideDelay = Math.max(0, Math.round(options.surroundDelayMs / 2));
+  const spatial = pickSpatial(options);
   const isFullSurround = layout === '7.1';
+  const frontHpf = Math.round(spatial.frontHpfHz);
 
   const head = ['aformat=channel_layouts=stereo'];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) head.push(loudnorm);
 
+  const front = chain([
+    frontPanFilter(spatial),
+    frontHpf > 0 ? `highpass=f=${frontHpf}` : null,
+  ]);
+  const surround = chain([
+    surroundDecorrelation(spatial.surroundPhaseInvert),
+    surroundTone(spatial),
+  ]);
+
   const steps = [
     `[0:a]${head.join(',')}[src]`,
     `[src]asplit=4[fr][ce][lf][su]`,
-    `[fr]pan=stereo|c0=c0|c1=c1[front]`,
-    `[ce]pan=mono|c0=${center}*c0+${center}*c1[center]`,
-    `[lf]pan=mono|c0=${lfeGain}*c0+${lfeGain}*c1,lowpass=f=${crossover}[lfe]`,
-    `[su]pan=stereo|c0=${surround}*c0-${surround}*c1|c1=${surround}*c1-${surround}*c0,highpass=f=${crossover}[surround]`,
+    `[fr]${front}[front]`,
+    `[ce]pan=mono|c0=${formatStereo(midGains(spatial.centerLevel))}[center]`,
+    `[lf]pan=mono|c0=${formatStereo(midGains(spatial.lfeLevel))},${lfeLowpassChain(spatial.lfeCrossoverHz, spatial.lfeSlope)}[lfe]`,
+    `[su]${surround}[surround]`,
   ];
 
   if (isFullSurround) {
     steps.push(
       `[surround]asplit=2[surb][surs]`,
-      `[surb]adelay=${backDelay}|${backDelay}:all=1[back]`,
-      `[surs]adelay=${sideDelay}|${sideDelay}:all=1[side]`,
+      `[surb]${chain([volumeFilter(spatial.rearLevel), delayFilter(spatial.rearDelayMs)])}[back]`,
+      `[surs]${chain([volumeFilter(spatial.sideLevel), delayFilter(spatial.sideDelayMs)])}[side]`,
       `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
     );
   } else {
     steps.push(
-      `[surround]adelay=${backDelay}|${backDelay}:all=1[back]`,
+      `[surround]${chain([volumeFilter(spatial.rearLevel), delayFilter(spatial.rearDelayMs)])}[back]`,
       `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
     );
@@ -181,15 +219,28 @@ export function simplifyOptions(options: ProcessingOptions): ProcessingOptions {
   return options.preset === 'cinematic' ? { ...options, preset: 'matrix' } : options;
 }
 
-const TIME_PATTERN = /time=\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const CLOCK_PATTERN = /(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const TIME_PATTERN = new RegExp(`time=\\s*${CLOCK_PATTERN.source}`);
+const DURATION_PATTERN = new RegExp(`Duration:\\s*${CLOCK_PATTERN.source}`);
+
+function parseClock(hours: string, minutes: string, seconds: string): number | null {
+  const value = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return Number.isFinite(value) ? value : null;
+}
 
 /** Reads the `time=HH:MM:SS.ms` marker FFmpeg prints on its progress lines. */
 export function parseTimeFromLog(line: string): number | null {
   const match = TIME_PATTERN.exec(line);
   if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
+}
 
-  const [, hours, minutes, seconds] = match;
-  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+/** Reads `Duration: HH:MM:SS.ms` from FFmpeg's input probe / banner. */
+export function parseDurationFromLog(line: string): number | null {
+  if (/Duration:\s*N\/A/i.test(line)) return null;
+  const match = DURATION_PATTERN.exec(line);
+  if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
 }
 
 const STREAM_PATTERN =

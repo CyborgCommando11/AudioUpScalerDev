@@ -38,7 +38,7 @@ export const DEFAULT_RENDER_BUDGET_BYTES = 512 * 1024 * 1024;
  * render is always kept, even on its own it exceeds the budget.
  */
 export function selectEvictions(
-  records: RenderMetadata[],
+  records: Array<{ id: string; bytes: number; createdAt: number }>,
   maxBytes = DEFAULT_RENDER_BUDGET_BYTES
 ): string[] {
   const newestFirst = [...records].sort((a, b) => b.createdAt - a.createdAt);

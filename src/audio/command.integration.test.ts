@@ -95,6 +95,36 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(stream.sample_rate).toBe('96000');
   });
 
+  it('renders a cinematic 7.1 desk with extra filters when aecho is available', () => {
+    let filters = '';
+    try {
+      filters = execFileSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' });
+    } catch {
+      return;
+    }
+    if (!filters.includes('aecho')) return;
+
+    const stream = encode(
+      'cinematic-desk.flac',
+      base({
+        surroundEchoMs: 40,
+        surroundEchoMix: 0.3,
+        surroundEchoDecay: 0.4,
+        surroundLpfHz: 8000,
+        frontHpfHz: 80,
+        surroundPhaseInvert: true,
+        sideDelayMs: 11,
+        lfeSlope: 24,
+        centerExtract: 0.3,
+        previewSeconds: 1,
+      })
+    );
+
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+    expect(stream.sample_rate).toBe('96000');
+  });
+
   it('renders matrix 5.1 FLAC at 48 kHz / 16-bit', () => {
     const stream = encode(
       'matrix.flac',

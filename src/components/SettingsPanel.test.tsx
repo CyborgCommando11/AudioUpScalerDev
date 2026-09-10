@@ -78,9 +78,54 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup();
     renderPanel();
 
-    expect(screen.queryByLabelText('LFE crossover')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('LFE low-pass')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
-    expect(screen.getByLabelText('LFE crossover')).toBeInTheDocument();
+    expect(screen.getByLabelText('LFE low-pass')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Film' })).toBeInTheDocument();
+  });
+
+  it('applies a named spatial snapshot as a patch', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    await user.click(screen.getByRole('button', { name: 'Dialogue' }));
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ spatialSnapshotId: 'dialogue', centerLevel: 1 })
+    );
+    expect(onChange.mock.calls[0][0].codec).toBeUndefined();
+  });
+
+  it('resets engine spatial knobs and all spatial as patches', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel({ preset: 'cinematic', rearDelayMs: 40 });
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    await user.click(screen.getByRole('button', { name: 'Reset this engine' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ rearDelayMs: 18, spatialSnapshotId: null })
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Reset all spatial' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ spatialSnapshotId: 'film', centerLevel: 0.7 })
+    );
+  });
+
+  it('keeps matrix delay knobs disabled and polarity available', async () => {
+    const user = userEvent.setup();
+    renderPanel({ preset: 'matrix' });
+
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+
+    expect(screen.getByLabelText('Rear delay')).toBeDisabled();
+    expect(screen.getByLabelText('Surround echo')).toBeDisabled();
+    expect(screen.getByLabelText('Rear level')).not.toBeDisabled();
+    expect(screen.getByLabelText('Invert surround polarity')).not.toBeDisabled();
+    expect(
+      screen.getByText(/Delay, crossovers and echo need the Cinematic graph/)
+    ).toBeInTheDocument();
   });
 
   it('offers preview lengths and explains what the current one does', async () => {

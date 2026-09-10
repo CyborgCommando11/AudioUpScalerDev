@@ -133,6 +133,18 @@ describe('JobCard', () => {
     expect(screen.getByText('Rendering channels')).toBeInTheDocument();
   });
 
+  it('shows a large-file notice while the job stays queued', () => {
+    renderCard(
+      makeJob({
+        notice: 'Waveform skipped — this file is too large to decode safely in the tab.',
+      })
+    );
+
+    expect(
+      screen.getByText(/Waveform skipped — this file is too large to decode safely in the tab/)
+    ).toBeInTheDocument();
+  });
+
   it('removes a job on request', async () => {
     const user = userEvent.setup();
     const { onRemove } = renderCard(makeJob());
