@@ -28,7 +28,9 @@ describe('buildFilterGraph', () => {
   });
 
   it('halves the delay on the side pair so it sits in front of the rears', () => {
-    const graph = buildFilterGraph(base({ preset: 'cinematic', surroundDelayMs: 20 }));
+    const graph = buildFilterGraph(
+      base({ preset: 'cinematic', rearDelayMs: 20, sideDelayMs: 10, surroundDelayMs: 20 })
+    );
 
     expect(graph.value).toContain('adelay=20|20:all=1[back]');
     expect(graph.value).toContain('adelay=10|10:all=1[side]');
@@ -63,6 +65,37 @@ describe('buildFilterGraph', () => {
 
     expect(graph.kind).toBe('af');
     expect(graph.value).toBe('aformat=channel_layouts=stereo');
+  });
+
+  it('applies independent rear and side levels and delays', () => {
+    const graph = buildFilterGraph(
+      base({ preset: 'cinematic', rearLevel: 0.4, sideLevel: 0.9, rearDelayMs: 30, sideDelayMs: 5 })
+    );
+
+    expect(graph.value).toContain('volume=0.4,adelay=30|30:all=1[back]');
+    expect(graph.value).toContain('volume=0.9,adelay=5|5:all=1[side]');
+  });
+
+  it('can invert surround polarity, add echo, and split LFE / surround filters', () => {
+    const graph = buildFilterGraph(
+      base({
+        preset: 'cinematic',
+        surroundPhaseInvert: true,
+        surroundEchoMs: 50,
+        surroundHpfHz: 180,
+        surroundLpfHz: 8000,
+        frontHpfHz: 90,
+        lfeSlope: 24,
+        lfeCrossoverHz: 100,
+      })
+    );
+
+    expect(graph.value).toContain('c0=-1*c0+1*c1');
+    expect(graph.value).toContain('aecho=0.8:0.88:50:0.4');
+    expect(graph.value).toContain('highpass=f=180');
+    expect(graph.value).toContain('lowpass=f=8000');
+    expect(graph.value).toContain('highpass=f=90');
+    expect(graph.value.match(/lowpass=f=100:poles=2/g)?.length).toBe(2);
   });
 
   it('inserts loudnorm before the upmix when normalising', () => {

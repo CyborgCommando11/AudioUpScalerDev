@@ -37,12 +37,18 @@ describe('normaliseSettings', () => {
       surroundDelayMs: -12,
       surroundLevel: 99,
       targetLufs: 0,
+      frontWidth: 4,
+      surroundEchoMs: -3,
+      lfeSlope: 24,
     });
 
     expect(merged.lfeCrossoverHz).toBe(250);
     expect(merged.surroundDelayMs).toBe(0);
     expect(merged.surroundLevel).toBe(1.5);
     expect(merged.targetLufs).toBe(-8);
+    expect(merged.frontWidth).toBe(1);
+    expect(merged.surroundEchoMs).toBe(0);
+    expect(merged.lfeSlope).toBe(24);
   });
 });
 

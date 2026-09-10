@@ -6,6 +6,10 @@ export type UpmixPresetId = 'direct' | 'matrix' | 'cinematic';
 
 export type BitDepth = 16 | 24 | 32;
 
+export type LfeSlope = 6 | 12 | 24;
+
+export type SpatialSnapshotId = 'film' | 'music' | 'night' | 'dialogue' | 'club';
+
 export interface ProcessingOptions {
   codec: CodecId;
   layout: LayoutId;
@@ -20,6 +24,26 @@ export interface ProcessingOptions {
   surroundLevel: number;
   centerLevel: number;
   lfeLevel: number;
+  /** 1 keeps the stereo width; 0 collapses the fronts to mid. */
+  frontWidth: number;
+  /** 0 leaves the mid in the fronts; 1 pulls it into the centre. */
+  centerExtract: number;
+  rearLevel: number;
+  sideLevel: number;
+  rearDelayMs: number;
+  sideDelayMs: number;
+  surroundHpfHz: number;
+  /** 0 disables the surround low-pass. */
+  surroundLpfHz: number;
+  /** 0 disables the optional front high-pass. */
+  frontHpfHz: number;
+  surroundPhaseInvert: boolean;
+  /** 0 disables `aecho` on the surrounds. */
+  surroundEchoMs: number;
+  surroundEchoDecay: number;
+  lfeSlope: LfeSlope;
+  /** Set when a named snapshot was applied and no spatial slider has been moved since. */
+  spatialSnapshotId?: SpatialSnapshotId | null;
   normalize: boolean;
   targetLufs: number;
 }

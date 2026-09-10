@@ -1,5 +1,6 @@
 import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
+import { lfePoles } from './spatial';
 
 export interface FilterGraph {
   /** `af` is a linear chain, `filter_complex` needs an explicit output label. */
@@ -20,15 +21,62 @@ function loudnormFilter(options: ProcessingOptions): string | null {
   return `loudnorm=I=${options.targetLufs}:TP=-1.5:LRA=11`;
 }
 
+function frontPan(options: ProcessingOptions): string {
+  const width = options.frontWidth;
+  const extract = options.centerExtract;
+  const self = width + (1 - width) / 2 - extract / 4;
+  const cross = (1 - width) / 2 - extract / 4;
+
+  if (Math.abs(self - 1) < 0.0001 && Math.abs(cross) < 0.0001) {
+    return 'pan=stereo|c0=c0|c1=c1';
+  }
+
+  return `pan=stereo|c0=${coef(self)}*c0+${coef(cross)}*c1|c1=${coef(cross)}*c0+${coef(self)}*c1`;
+}
+
+function chain(parts: Array<string | null | undefined | false>): string {
+  return parts.filter((part): part is string => Boolean(part)).join(',');
+}
+
+function lfeFilter(options: ProcessingOptions): string {
+  const freq = Math.round(options.lfeCrossoverHz);
+  const poles = Math.min(2, lfePoles(options.lfeSlope));
+  const stages = options.lfeSlope >= 24 ? 2 : 1;
+  return Array.from({ length: stages }, () => `lowpass=f=${freq}:poles=${poles}`).join(',');
+}
+
+function surroundDecorrelation(options: ProcessingOptions): string {
+  const sign = options.surroundPhaseInvert ? -1 : 1;
+  return `pan=stereo|c0=${coef(sign)}*c0+${coef(-sign)}*c1|c1=${coef(-sign)}*c0+${coef(sign)}*c1`;
+}
+
+function surroundTone(options: ProcessingOptions): string {
+  const hpf = Math.round(options.surroundHpfHz);
+  const lpf = Math.round(options.surroundLpfHz);
+  const echo = Math.round(options.surroundEchoMs);
+  return chain([
+    hpf > 0 ? `highpass=f=${hpf}` : null,
+    lpf > 0 ? `lowpass=f=${lpf}` : null,
+    echo > 0
+      ? `aecho=0.8:0.88:${echo}:${coef(options.surroundEchoDecay)}`
+      : null,
+  ]);
+}
+
 function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
   const center = coef(options.centerLevel / 2);
-  const surround = coef(options.surroundLevel);
   const lfe = coef(options.lfeLevel / 2);
   const silentLfe = options.preset === 'direct';
+  const width = options.frontWidth;
+  const self = coef(width + (1 - width) / 2);
+  const cross = coef((1 - width) / 2);
+  const sign = options.surroundPhaseInvert && options.preset !== 'direct' ? -1 : 1;
+  const signed = coef(sign * options.surroundLevel);
+  const side = coef(sign * options.sideLevel);
 
   const channels: string[] = [
-    'FL=c0',
-    'FR=c1',
+    width >= 0.999 ? 'FL=c0' : `FL=${self}*c0+${cross}*c1`,
+    width >= 0.999 ? 'FR=c1' : `FR=${cross}*c0+${self}*c1`,
     `FC=${center}*c0+${center}*c1`,
     silentLfe ? 'LFE=0*c0' : `LFE=${lfe}*c0+${lfe}*c1`,
   ];
@@ -37,8 +85,8 @@ function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
     options.preset === 'direct'
       ? ['BL=c0', 'BR=c1']
       : [
-          `BL=${surround}*c0-${surround}*c1`,
-          `BR=${surround}*c1-${surround}*c0`,
+          `BL=${signed}*c0-${signed}*c1`,
+          `BR=${signed}*c1-${signed}*c0`,
         ];
 
   channels.push(backLeft, backRight);
@@ -47,10 +95,10 @@ function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
     channels.push(
       options.preset === 'direct'
         ? 'SL=c0'
-        : `SL=${surround}*c0-${surround}*c1`,
+        : `SL=${side}*c0-${side}*c1`,
       options.preset === 'direct'
         ? 'SR=c1'
-        : `SR=${surround}*c1-${surround}*c0`
+        : `SR=${side}*c1-${side}*c0`
     );
   }
 
@@ -60,36 +108,38 @@ function panMatrix(layout: LayoutId, options: ProcessingOptions): string {
 function cinematicGraph(layout: LayoutId, options: ProcessingOptions): string {
   const center = coef(options.centerLevel / 2);
   const lfeGain = coef(options.lfeLevel / 2);
-  const surround = coef(options.surroundLevel);
-  const crossover = Math.round(options.lfeCrossoverHz);
-  const backDelay = Math.max(0, Math.round(options.surroundDelayMs));
-  const sideDelay = Math.max(0, Math.round(options.surroundDelayMs / 2));
+  const backDelay = Math.max(0, Math.round(options.rearDelayMs));
+  const sideDelay = Math.max(0, Math.round(options.sideDelayMs));
   const isFullSurround = layout === '7.1';
+  const frontHpf = Math.round(options.frontHpfHz);
 
   const head = ['aformat=channel_layouts=stereo'];
   const loudnorm = loudnormFilter(options);
   if (loudnorm) head.push(loudnorm);
 
+  const front = chain([frontPan(options), frontHpf > 0 ? `highpass=f=${frontHpf}` : null]);
+  const surround = chain([surroundDecorrelation(options), surroundTone(options)]);
+
   const steps = [
     `[0:a]${head.join(',')}[src]`,
     `[src]asplit=4[fr][ce][lf][su]`,
-    `[fr]pan=stereo|c0=c0|c1=c1[front]`,
+    `[fr]${front}[front]`,
     `[ce]pan=mono|c0=${center}*c0+${center}*c1[center]`,
-    `[lf]pan=mono|c0=${lfeGain}*c0+${lfeGain}*c1,lowpass=f=${crossover}[lfe]`,
-    `[su]pan=stereo|c0=${surround}*c0-${surround}*c1|c1=${surround}*c1-${surround}*c0,highpass=f=${crossover}[surround]`,
+    `[lf]pan=mono|c0=${lfeGain}*c0+${lfeGain}*c1,${lfeFilter(options)}[lfe]`,
+    `[su]${surround}[surround]`,
   ];
 
   if (isFullSurround) {
     steps.push(
       `[surround]asplit=2[surb][surs]`,
-      `[surb]adelay=${backDelay}|${backDelay}:all=1[back]`,
-      `[surs]adelay=${sideDelay}|${sideDelay}:all=1[side]`,
+      `[surb]${chain([`volume=${coef(options.rearLevel)}`, `adelay=${backDelay}|${backDelay}:all=1`])}[back]`,
+      `[surs]${chain([`volume=${coef(options.sideLevel)}`, `adelay=${sideDelay}|${sideDelay}:all=1`])}[side]`,
       `[front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR${OUT_LABEL}`
     );
   } else {
     steps.push(
-      `[surround]adelay=${backDelay}|${backDelay}:all=1[back]`,
+      `[surround]${chain([`volume=${coef(options.rearLevel)}`, `adelay=${backDelay}|${backDelay}:all=1`])}[back]`,
       `[front][center][lfe][back]join=inputs=4:channel_layout=5.1:` +
         `map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR${OUT_LABEL}`
     );
