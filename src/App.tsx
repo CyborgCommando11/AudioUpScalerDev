@@ -314,7 +314,9 @@ function App() {
       setNotice(
         stillPreview.length > 0
           ? 'Those files are paid but still hold preview bytes. They are back in the queue for a full encode.'
-          : 'Save to folder includes only paid files. Nothing in this batch is unlocked yet.'
+          : paymentsEnabled
+            ? 'Save to folder includes only paid files. Nothing in this batch is unlocked yet.'
+            : 'There is no finished render to save yet.'
       );
       return;
     }
@@ -823,6 +825,7 @@ function App() {
                 availableEncoders={engineInfo.encoders}
                 availableFilters={engineInfo.filters}
                 totalDurationSeconds={queue.plannedDurationSeconds}
+                paymentsEnabled={paymentsEnabled}
                 presets={presets}
                 onSavePreset={(name) => {
                   try {

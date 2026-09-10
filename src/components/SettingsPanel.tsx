@@ -61,6 +61,8 @@ interface SettingsPanelProps {
   onDeletePreset?: (id: string) => void;
   onCopyShareUrl?: () => void;
   shareStatus?: string | null;
+  /** Off means "Full" really is full length, so the copy must not mention paying. */
+  paymentsEnabled?: boolean;
 }
 
 interface SliderProps {
@@ -162,6 +164,7 @@ export function SettingsPanel({
   onDeletePreset,
   onCopyShareUrl,
   shareStatus,
+  paymentsEnabled = true,
 }: SettingsPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -621,8 +624,12 @@ export function SettingsPanel({
         </div>
         <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
           {options.previewSeconds === 0
-            ? 'Full-length encode runs after this file is paid. Unpaid Process still writes a 30-second preview — that is not a full download.'
-            : `Encodes only the first ${options.previewSeconds} seconds so you can audition for free. The full file is a separate payment for that track.`}
+            ? paymentsEnabled
+              ? 'Full-length encode runs after this file is paid. Unpaid Process still writes a 30-second preview — that is not a full download.'
+              : 'Encodes the whole file.'
+            : paymentsEnabled
+              ? `Encodes only the first ${options.previewSeconds} seconds so you can audition for free. The full file is a separate payment for that track.`
+              : `Encodes only the first ${options.previewSeconds} seconds, to audition the settings quickly. Pick Full for the whole file.`}
         </p>
       </section>
 
