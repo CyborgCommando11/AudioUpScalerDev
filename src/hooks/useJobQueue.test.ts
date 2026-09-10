@@ -103,6 +103,11 @@ describe('useJobQueue', () => {
     });
 
     expect(result.current.jobs[0]?.optionsOverride).toEqual({ preset: 'dialogue' });
+
+    act(() => {
+      result.current.setJobOverride(id, { layout: '4.0' });
+    });
+    expect(result.current.jobs[0]?.optionsOverride).toEqual({ preset: 'dialogue', layout: '4.0' });
   });
 
   it('does not resurrect a job that was removed while persist was in flight', async () => {

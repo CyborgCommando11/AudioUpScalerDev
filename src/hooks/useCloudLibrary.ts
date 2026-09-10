@@ -54,10 +54,13 @@ export function useCloudLibrary() {
       }
       try {
         await library.refresh();
+        if (cancelled) return;
         setQuota(await library.quota(quotaLimitFor(connection.kind)));
       } catch {
+        if (cancelled) return;
         setQuota({ usedBytes: 0, limitBytes: quotaLimitFor(connection.kind) });
       }
+      if (cancelled) return;
       setRevision((value) => value + 1);
     };
 

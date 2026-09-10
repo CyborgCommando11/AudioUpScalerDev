@@ -24,7 +24,7 @@ let current: CloudConnection = { kind: 'none', client: null, credentials: null }
 let hydrated = false;
 
 function clientKey(credentials: SupabaseCredentials): string {
-  return `${credentials.source}:${credentials.url}`;
+  return `${credentials.source}:${credentials.url}:${credentials.anonKey}`;
 }
 
 export function createSupabaseFromCredentials(credentials: SupabaseCredentials): SupabaseClient {
@@ -35,11 +35,18 @@ export function createSupabaseFromCredentials(credentials: SupabaseCredentials):
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      storageKey: `audio-upscaler.auth.${credentials.source}`,
+      storageKey: `audio-upscaler.auth.${credentials.source}.${encodeURIComponent(credentials.url)}`,
     },
   });
   clients.set(key, client);
   return client;
+}
+
+/** Hosted app project only — never the BYO or “this browser” My Cloud client. */
+export function getHostedSupabase(): SupabaseClient | null {
+  const hosted = hostedCredentials();
+  if (!hosted) return null;
+  return createSupabaseFromCredentials(hosted);
 }
 
 export function quotaLimitFor(kind: CloudKind): number {

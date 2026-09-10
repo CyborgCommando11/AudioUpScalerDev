@@ -80,6 +80,19 @@ describe('CloudLibrary', () => {
     expect(result).toEqual({ ok: false, reason: 'quota' });
   });
 
+  it('clears a previous user\'s sync status on refresh', async () => {
+    const first = new MemoryCloudBackend(USER);
+    const library = new CloudLibrary(first, { userId: USER, configured: true });
+    await library.upload(paidInput(), HOSTED_QUOTA_BYTES);
+    expect(library.statusFor('use-1')).toBe('synced');
+
+    const second = new MemoryCloudBackend(OTHER);
+    library.configure(second, { userId: OTHER, configured: true });
+    await library.refresh();
+    expect(library.statusFor('use-1')).toBe('idle');
+    expect(library.objectFor('use-1')).toBeUndefined();
+  });
+
   it('removes a synced object', async () => {
     const backend = new MemoryCloudBackend(USER);
     const library = new CloudLibrary(backend, { userId: USER, configured: true });

@@ -1,6 +1,7 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import {
   getCloudConnection,
+  getHostedSupabase,
   getSupabase,
   isSupabaseConfigured,
   subscribeCloud,
@@ -13,7 +14,7 @@ import {
  * Prefer `getSupabase()` — the active client can switch at runtime when the
  * user pastes their own project URL + anon key.
  */
-export { getSupabase, isSupabaseConfigured, subscribeCloud, getCloudConnection };
+export { getSupabase, getHostedSupabase, isSupabaseConfigured, subscribeCloud, getCloudConnection };
 
 /**
  * Snapshot of the client at module load (hosted env only). Runtime BYO

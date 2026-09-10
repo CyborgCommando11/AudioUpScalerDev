@@ -68,6 +68,7 @@ export function useJobQueue({
   const storeRef = useRef(store);
   const entitledRef = useRef(isEntitled);
   const jobEpochRef = useRef(new Map<string, number>());
+  const overrideEpochRef = useRef(new Map<string, number>());
   const inspectTailRef = useRef(Promise.resolve());
 
   jobsRef.current = jobs;
@@ -250,9 +251,13 @@ export function useJobQueue({
 
   const setJobOverride = useCallback(
     (id: string, override: Partial<ProcessingOptions> | undefined) => {
-      const optionsOverride =
-        override && Object.keys(override).length > 0 ? override : null;
       const current = jobsRef.current.find((entry) => entry.id === id);
+      const optionsOverride =
+        override === undefined
+          ? null
+          : Object.keys(override).length === 0
+            ? null
+            : { ...(current?.optionsOverride ?? {}), ...override };
       const previousCanonical = current
         ? settingsCanonical(
             productSettingsOf(effectiveJobOptions(optionsRef.current, current.optionsOverride))
@@ -266,10 +271,14 @@ export function useJobQueue({
 
       if (!current || previousCanonical === nextCanonical) return;
 
+      const epoch = (overrideEpochRef.current.get(id) ?? 0) + 1;
+      overrideEpochRef.current.set(id, epoch);
+
       void (async () => {
         try {
           const bytes = await current.file.arrayBuffer();
           const fileIdentity = await hashFileIdentityOffThread(bytes, nextCanonical);
+          if (overrideEpochRef.current.get(id) !== epoch) return;
           patchJob(id, { fileIdentity });
           await persistMeta(id, { fileIdentity });
         } catch {

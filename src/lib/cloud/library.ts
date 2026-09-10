@@ -29,8 +29,13 @@ export class CloudLibrary {
   ) {}
 
   configure(backend: CloudBackend | null, options: CloudLibraryOptions): void {
+    const identityChanged = this.options.userId !== options.userId || this.backend !== backend;
     this.backend = backend;
     this.options = options;
+    if (identityChanged) {
+      this.objects.clear();
+      this.statuses.clear();
+    }
   }
 
   get configured(): boolean {
@@ -60,10 +65,12 @@ export class CloudLibrary {
   async refresh(): Promise<CloudObject[]> {
     if (!this.backend || !this.options.userId) {
       this.objects.clear();
+      this.statuses.clear();
       return [];
     }
     const listed = await this.backend.list(this.options.userId);
     this.objects.clear();
+    this.statuses.clear();
     for (const object of listed) {
       this.objects.set(object.queueUseId, object);
       this.statuses.set(object.queueUseId, 'synced');

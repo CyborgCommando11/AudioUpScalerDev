@@ -4,6 +4,7 @@ import {
   connectLocal,
   disconnectCloud,
   getCloudConnection,
+  getHostedSupabase,
   getSupabase,
   quotaLimitFor,
 } from './connection';
@@ -30,7 +31,17 @@ describe('cloud connection', () => {
     connectLocal();
     expect(getCloudConnection()).toEqual({ kind: 'local', client: null, credentials: null });
     expect(getSupabase()).toBeNull();
+    expect(getHostedSupabase()).toBeNull();
     expect(quotaLimitFor('local')).toBe(LOCAL_QUOTA_BYTES);
+  });
+
+  it('keeps payments on the hosted client when My Cloud is BYO or local', () => {
+    connectByo('https://abcd.supabase.co', TEST_ANON_JWT);
+    expect(getSupabase()).toBeTruthy();
+    expect(getHostedSupabase()).toBeNull();
+    connectLocal();
+    expect(getSupabase()).toBeNull();
+    expect(getHostedSupabase()).toBeNull();
   });
 
   it('disconnects back to none when hosted env is absent', () => {
