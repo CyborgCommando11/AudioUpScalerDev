@@ -437,6 +437,7 @@ export function JobCard({
                 <button
                   type="button"
                   onClick={() => onEncodeFull(job)}
+                  data-testid="encode-full"
                   className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
                 >
                   Encode full file
