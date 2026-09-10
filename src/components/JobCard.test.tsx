@@ -15,6 +15,7 @@ function makeJob(patch: Partial<Job> = {}): Job {
     progress: 0,
     message: 'Waiting in queue',
     options: { ...DEFAULT_OPTIONS },
+    queueUseId: 'use-job-1',
     ...patch,
   };
 }
@@ -24,7 +25,7 @@ function renderCard(job: Job) {
   const onDownload = vi.fn();
   const onRetry = vi.fn();
 
-  render(<JobCard job={job} onRemove={onRemove} onDownload={onDownload} onRetry={onRetry} />);
+  render(<JobCard job={job} onRemove={onRemove} onDownload={onDownload} onRetry={onRetry} downloadLocked={false} />);
   return { onRemove, onDownload, onRetry };
 }
 
@@ -105,6 +106,63 @@ describe('JobCard', () => {
     expect(onDownload).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps Download locked until that file is paid', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    const onPay = vi.fn();
+    render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked
+        onPay={onPay}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Download locked/ })).toBeDisabled();
+    expect(screen.getByText(/This is a free preview/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save to My Cloud/ })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: /^Pay to download$/ }));
+    expect(onPay).toHaveBeenCalledTimes(1);
+    expect(onDownload).not.toHaveBeenCalled();
+  });
+
+  it('unlocks Download after a per-file grant', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    const onDevUnlock = vi.fn();
+    const { rerender } = render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked
+        onDevUnlock={onDevUnlock}
+        devUnlockEnabled
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Unlock this file \(dev\)/ }));
+    expect(onDevUnlock).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Download$/ }));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
   it('offers channel stems for a completed surround render', async () => {
     const user = userEvent.setup();
     const onExportStems = vi.fn();
@@ -115,6 +173,7 @@ describe('JobCard', () => {
         onDownload={vi.fn()}
         onRetry={vi.fn()}
         onExportStems={onExportStems}
+        downloadLocked={false}
       />
     );
 

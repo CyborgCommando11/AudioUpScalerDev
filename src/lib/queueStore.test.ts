@@ -36,6 +36,7 @@ describe('jobFromQueueRecord', () => {
       status: 'queued',
       message: 'Waiting in queue',
       options,
+      queueUseId: 'use-library-1',
       data,
     });
 
@@ -43,6 +44,7 @@ describe('jobFromQueueRecord', () => {
     expect(job.file.name).toBe('library.flac');
     expect(job.file.type).toBe('audio/flac');
     expect(job.size).toBe(3);
+    expect(job.queueUseId).toBe('use-library-1');
   });
 
   it('returns interrupted renders to the queue', () => {
@@ -111,6 +113,7 @@ describe('QueueStore', () => {
     expect(new Uint8Array(await restored.arrayBuffer())).toEqual(
       new Uint8Array(await file.arrayBuffer())
     );
+    expect(row?.queueUseId).toBeTruthy();
   });
 
   it('restores queued jobs and skips completed ones', async () => {

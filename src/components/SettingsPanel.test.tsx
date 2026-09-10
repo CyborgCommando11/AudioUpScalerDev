@@ -167,7 +167,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup();
     const { onChange } = renderPanel();
 
-    expect(screen.getByText('Encodes each file end to end.')).toBeInTheDocument();
+    expect(screen.getByText(/Full-length encode runs after this file is paid/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '30s' }));
     expect(onChange).toHaveBeenCalledWith({ previewSeconds: 30 });

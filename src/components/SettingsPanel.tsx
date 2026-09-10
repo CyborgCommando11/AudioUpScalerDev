@@ -493,8 +493,8 @@ export function SettingsPanel({
         </div>
         <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
           {options.previewSeconds === 0
-            ? 'Encodes each file end to end.'
-            : `Encodes only the first ${options.previewSeconds} seconds, for auditioning spatial settings quickly.`}
+            ? 'Full-length encode runs after this file is paid. Unpaid Process still writes a 30-second preview — that is not a full download.'
+            : `Encodes only the first ${options.previewSeconds} seconds so you can audition for free. The full file is a separate payment for that track.`}
         </p>
       </section>
 

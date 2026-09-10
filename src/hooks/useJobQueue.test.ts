@@ -34,6 +34,30 @@ describe('useJobQueue', () => {
     expect(result.current.jobs[0]?.name).toBe('picked.wav');
     expect(result.current.jobs[0]?.status).toBe('queued');
     expect(result.current.pendingCount).toBe(1);
+    expect(result.current.jobs[0]?.queueUseId).toBeTruthy();
+  });
+
+  it('assigns a new queue_use_id when the same file is queued again', () => {
+    const store = new QueueStore(new IDBFactory());
+    const { result } = renderHook(() =>
+      useJobQueue({ options: { ...DEFAULT_OPTIONS }, store })
+    );
+    const file = new File(['sound'], 'picked.wav', { type: 'audio/wav' });
+
+    act(() => {
+      result.current.addFiles([file]);
+    });
+    const first = result.current.jobs[0]?.queueUseId as string;
+
+    act(() => {
+      result.current.removeJob(result.current.jobs[0]!.id);
+    });
+    act(() => {
+      result.current.addFiles([file]);
+    });
+
+    expect(result.current.jobs[0]?.queueUseId).toBeTruthy();
+    expect(result.current.jobs[0]?.queueUseId).not.toBe(first);
   });
 
   it('restores persisted sources as File objects on boot', async () => {
@@ -46,6 +70,7 @@ describe('useJobQueue', () => {
       status: 'queued',
       message: 'Waiting in queue',
       options: { ...DEFAULT_OPTIONS },
+      queueUseId: 'use-restored-1',
     });
 
     const { result } = renderHook(() =>
@@ -55,6 +80,7 @@ describe('useJobQueue', () => {
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     expect(result.current.jobs[0]?.id).toBe('restored-1');
+    expect(result.current.jobs[0]?.queueUseId).toBe('use-restored-1');
     expect(result.current.jobs[0]?.file).toBeInstanceOf(File);
     expect(result.current.jobs[0]?.file.name).toBe('library.flac');
     expect(result.current.jobs[0]?.file.type).toBe('audio/flac');

@@ -4,9 +4,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Cloud,
   Download,
   Split,
   Loader2,
+  Lock,
   Music4,
   RotateCcw,
   Trash2,
@@ -35,6 +37,13 @@ interface JobCardProps {
   onOverride?: (id: string, patch: Partial<ProcessingOptions> | undefined) => void;
   onExportStems?: (job: Job) => void;
   stemsBusy?: boolean;
+  /** Fail closed: omit or true keeps Download locked. */
+  downloadLocked?: boolean;
+  onPay?: (job: Job) => void;
+  onDevUnlock?: (job: Job) => void;
+  devUnlockEnabled?: boolean;
+  needsFullEncode?: boolean;
+  onEncodeFull?: (job: Job) => void;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -126,6 +135,12 @@ export function JobCard({
   onOverride,
   onExportStems,
   stemsBusy = false,
+  downloadLocked = true,
+  onPay,
+  onDevUnlock,
+  devUnlockEnabled = false,
+  needsFullEncode = false,
+  onEncodeFull,
 }: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
@@ -319,6 +334,13 @@ export function JobCard({
         <div className="mt-4 space-y-4">
           <ConversionSummary job={job} />
 
+          {downloadLocked && (
+            <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+              This is a free preview — the full file is locked until this track is paid. Paying does
+              not unlock other files in the batch.
+            </p>
+          )}
+
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Output" value={formatBytes(job.result.blob.size)} />
             <Stat
@@ -358,7 +380,7 @@ export function JobCard({
               {onExportStems && layoutHasStems(job.options.layout) && (
                 <button
                   type="button"
-                  disabled={stemsBusy}
+                  disabled={stemsBusy || downloadLocked}
                   onClick={() => onExportStems(job)}
                   className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200 disabled:opacity-40"
                 >
@@ -372,12 +394,64 @@ export function JobCard({
               )}
               <button
                 type="button"
-                onClick={() => onDownload(job)}
-                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                disabled
+                title="Save to My Cloud is available after this file is paid (Slice G)."
+                className="flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-sm font-medium text-slate-500 disabled:cursor-not-allowed"
               >
-                <Download className="h-4 w-4" />
-                Download
+                <Cloud className="h-4 w-4" />
+                Save to My Cloud
               </button>
+              {downloadLocked ? (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    aria-label={`Download locked for ${job.name}`}
+                    data-testid="download-locked"
+                    className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-slate-500 disabled:cursor-not-allowed"
+                  >
+                    <Lock className="h-4 w-4" />
+                    Download
+                  </button>
+                  {onPay && (
+                    <button
+                      type="button"
+                      onClick={() => onPay(job)}
+                      className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                    >
+                      Pay to download
+                    </button>
+                  )}
+                  {devUnlockEnabled && onDevUnlock && (
+                    <button
+                      type="button"
+                      onClick={() => onDevUnlock(job)}
+                      data-testid="dev-unlock"
+                      className="flex items-center gap-2 rounded-xl border border-amber-400/40 px-3.5 py-2.5 text-sm font-medium text-amber-100"
+                    >
+                      Unlock this file (dev)
+                    </button>
+                  )}
+                </>
+              ) : needsFullEncode && onEncodeFull ? (
+                <button
+                  type="button"
+                  onClick={() => onEncodeFull(job)}
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                >
+                  Encode full file
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onDownload(job)}
+                  data-testid="download-ready"
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+                >
+                  <Download className="h-4 w-4" />
+                  Download
+                </button>
+              )}
             </div>
           </div>
         </div>

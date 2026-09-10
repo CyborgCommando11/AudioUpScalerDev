@@ -126,6 +126,16 @@ export interface Job {
    * Omitted / empty means the job follows the desk.
    */
   optionsOverride?: Partial<ProcessingOptions> | null;
+  /**
+   * Stable id for this enqueue. Restored from IndexedDB with the source
+   * bytes; a cleared then re-queued file gets a new one.
+   */
+  queueUseId: string;
+  /**
+   * SHA-256(source bytes || settings_canonical). Missing until the hash
+   * worker finishes — downloads stay locked until it is present.
+   */
+  fileIdentity?: string;
 }
 
 export interface HistoryEntry {
@@ -143,6 +153,9 @@ export interface HistoryEntry {
   source_size?: number | null;
   duration_seconds?: number | null;
   normalized?: boolean | null;
+  queue_use_id?: string | null;
+  file_identity?: string | null;
+  entitled?: boolean | null;
 }
 
 export type HistoryDraft = Omit<HistoryEntry, 'id' | 'processed_at'> & {

@@ -1,4 +1,5 @@
 import { DEFAULT_OPTIONS } from '../audio/codecs';
+import { newQueueUseId } from './payments/identity';
 import { AudioAnalysis, Job, JobStatus, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { selectEvictions } from './renderStore';
 
@@ -18,6 +19,8 @@ export interface QueueSourceRecord extends QueueSourceMeta {
   optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
   source?: SourceStreamInfo;
+  queueUseId?: string;
+  fileIdentity?: string;
   data: ArrayBuffer;
 }
 
@@ -31,6 +34,8 @@ export interface QueueSourceInput {
   optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
   source?: SourceStreamInfo;
+  queueUseId?: string;
+  fileIdentity?: string;
   createdAt?: number;
 }
 
@@ -82,6 +87,8 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
     source: record.source,
     options: record.options ? { ...DEFAULT_OPTIONS, ...record.options } : { ...DEFAULT_OPTIONS },
     optionsOverride: record.optionsOverride ?? undefined,
+    queueUseId: record.queueUseId || newQueueUseId(),
+    fileIdentity: record.fileIdentity,
   };
 }
 
@@ -149,6 +156,8 @@ export class QueueStore {
     optionsOverride,
     analysis,
     source,
+    queueUseId,
+    fileIdentity,
     createdAt = Date.now(),
   }: QueueSourceInput): Promise<boolean> {
     if (!canPersistSource(file.size)) return false;
@@ -166,6 +175,8 @@ export class QueueStore {
       optionsOverride,
       analysis,
       source,
+      queueUseId: queueUseId || newQueueUseId(),
+      fileIdentity,
       data: await file.arrayBuffer(),
     };
 
@@ -216,7 +227,7 @@ export class QueueStore {
     patch: Partial<
       Pick<
         QueueSourceRecord,
-        'status' | 'message' | 'notice' | 'analysis' | 'source' | 'options' | 'optionsOverride'
+        'status' | 'message' | 'notice' | 'analysis' | 'source' | 'options' | 'optionsOverride' | 'queueUseId' | 'fileIdentity'
       >
     >
   ): Promise<void> {

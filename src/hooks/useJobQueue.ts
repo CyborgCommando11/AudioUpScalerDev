@@ -5,6 +5,13 @@ import { renderedSeconds } from '../audio/codecs';
 import { parseAttachedPic, parseDurationFromLog, parseSourceStream } from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
 import { effectiveJobOptions } from '../lib/settings';
+import { encodeOptionsForJob } from '../lib/payments/gates';
+import {
+  hashFileIdentityOffThread,
+  newQueueUseId,
+  productSettingsOf,
+  settingsCanonical,
+} from '../lib/payments/identity';
 import {
   canPersistSource,
   QUEUE_SKIP_PERSIST_NOTICE,
@@ -16,6 +23,7 @@ export interface UseJobQueueOptions {
   options: ProcessingOptions;
   onCompleted?: (job: Job, result: JobResult) => void;
   store?: QueueStore;
+  isEntitled?: (job: Job) => boolean;
 }
 
 function createJob(file: File, options: ProcessingOptions): Job {
@@ -28,6 +36,7 @@ function createJob(file: File, options: ProcessingOptions): Job {
     progress: 0,
     message: 'Waiting in queue',
     options,
+    queueUseId: newQueueUseId(),
   };
 }
 
@@ -40,6 +49,7 @@ export function useJobQueue({
   options,
   onCompleted,
   store = defaultQueueStore,
+  isEntitled,
 }: UseJobQueueOptions) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -49,11 +59,13 @@ export function useJobQueue({
   const cancelledRef = useRef(false);
   const completedRef = useRef(onCompleted);
   const storeRef = useRef(store);
+  const entitledRef = useRef(isEntitled);
 
   jobsRef.current = jobs;
   optionsRef.current = options;
   completedRef.current = onCompleted;
   storeRef.current = store;
+  entitledRef.current = isEntitled;
 
   const patchJob = useCallback((id: string, patch: Partial<Job>) => {
     setJobs((current) => current.map((job) => (job.id === id ? { ...job, ...patch } : job)));
@@ -68,6 +80,8 @@ export function useJobQueue({
       source: patch.source,
       options: patch.options,
       optionsOverride: patch.optionsOverride,
+      queueUseId: patch.queueUseId,
+      fileIdentity: patch.fileIdentity,
     });
   }, []);
 
@@ -93,8 +107,8 @@ export function useJobQueue({
   const inspectJob = useCallback(
     async (job: Job) => {
       const persistable = canPersistSource(job.size);
+      const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
       if (persistable) {
-        const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
         await storeRef.current.put({
           id: job.id,
           file: job.file,
@@ -102,6 +116,8 @@ export function useJobQueue({
           message: latest.message,
           options: latest.options,
           optionsOverride: latest.optionsOverride,
+          queueUseId: latest.queueUseId,
+          fileIdentity: latest.fileIdentity,
         });
       }
 
@@ -110,7 +126,20 @@ export function useJobQueue({
         inspected.notice,
         persistable ? undefined : QUEUE_SKIP_PERSIST_NOTICE
       );
-      const patch = { ...inspected, notice };
+
+      const live = jobsRef.current.find((entry) => entry.id === job.id) ?? latest;
+      const canonical = settingsCanonical(
+        productSettingsOf(effectiveJobOptions(optionsRef.current, live.optionsOverride))
+      );
+      let fileIdentity = live.fileIdentity;
+      try {
+        const bytes = await job.file.arrayBuffer();
+        fileIdentity = await hashFileIdentityOffThread(bytes, canonical);
+      } catch {
+        fileIdentity = live.fileIdentity;
+      }
+
+      const patch = { ...inspected, notice, fileIdentity };
       patchJob(job.id, patch);
       if (persistable) await persistMeta(job.id, patch);
     },
@@ -154,8 +183,30 @@ export function useJobQueue({
     (id: string, override: Partial<ProcessingOptions> | undefined) => {
       const optionsOverride =
         override && Object.keys(override).length > 0 ? override : null;
+      const current = jobsRef.current.find((entry) => entry.id === id);
+      const previousCanonical = current
+        ? settingsCanonical(
+            productSettingsOf(effectiveJobOptions(optionsRef.current, current.optionsOverride))
+          )
+        : '';
+      const nextCanonical = settingsCanonical(
+        productSettingsOf(effectiveJobOptions(optionsRef.current, optionsOverride))
+      );
       patchJob(id, { optionsOverride });
       void persistMeta(id, { optionsOverride });
+
+      if (!current || previousCanonical === nextCanonical) return;
+
+      void (async () => {
+        try {
+          const bytes = await current.file.arrayBuffer();
+          const fileIdentity = await hashFileIdentityOffThread(bytes, nextCanonical);
+          patchJob(id, { fileIdentity });
+          await persistMeta(id, { fileIdentity });
+        } catch {
+          // Identity stays at the last known hash; downloads remain locked.
+        }
+      })();
     },
     [patchJob, persistMeta]
   );
@@ -163,9 +214,10 @@ export function useJobQueue({
   const runJob = useCallback(
     async (job: Job) => {
       const latestBefore = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
-      const jobOptions = effectiveJobOptions(
-        optionsRef.current,
-        latestBefore.optionsOverride
+      const entitled = entitledRef.current?.(latestBefore) ?? false;
+      const jobOptions = encodeOptionsForJob(
+        effectiveJobOptions(optionsRef.current, latestBefore.optionsOverride),
+        entitled
       );
 
       patchJob(job.id, {
@@ -347,7 +399,11 @@ export function useJobQueue({
   );
   /** Audio the current settings would actually encode, honouring the preview limit. */
   const plannedDurationSeconds = jobs.reduce((total, job) => {
-    const jobOptions = effectiveJobOptions(options, job.optionsOverride);
+    const entitled = entitledRef.current?.(job) ?? false;
+    const jobOptions = encodeOptionsForJob(
+      effectiveJobOptions(options, job.optionsOverride),
+      entitled
+    );
     return total + renderedSeconds(jobOptions, job.analysis?.durationSeconds ?? 0);
   }, 0);
 

@@ -17,6 +17,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useJobQueue } from './hooks/useJobQueue';
+import { useEntitlements } from './hooks/useEntitlements';
 import { audioEngine, EngineInfo, warmEngineWhenIdle } from './audio/engine';
 import {
   autoRepairOptions,
@@ -46,6 +47,8 @@ import {
 } from './lib/presets';
 import { buildShareUrl, parseSettingsFromLocation, settingsFromLocation } from './lib/shareUrl';
 import { downloadBuffer, FolderFile, saveToFolder } from './lib/folderSave';
+import { checkoutLineItems } from './lib/payments/checkout';
+import { jobIsEntitled, jobNeedsFullEncode, paidJobs } from './lib/payments/gates';
 import { HistoryEntry, Job, JobResult, ProcessingOptions } from './types/audio';
 
 function download(blob: Blob, filename: string): void {
@@ -76,6 +79,9 @@ function App() {
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [stemsJobId, setStemsJobId] = useState<string | null>(null);
 
+  const [authEmail, setAuthEmail] = useState('');
+  const entitlements = useEntitlements();
+
   const historyStore = useMemo(
     () => createHistoryStore((reason) => setNotice(`Cloud history unavailable: ${reason}`)),
     []
@@ -104,31 +110,58 @@ function App() {
         source_size: job.size,
         duration_seconds: job.analysis?.durationSeconds ?? null,
         normalized: job.options.normalize,
+        queue_use_id: job.queueUseId,
+        file_identity: job.fileIdentity ?? null,
+        entitled: jobIsEntitled(job, entitlements.isEntitled),
       });
 
       await renderStore.put({ id: entry.id, filename: result.filename, blob: result.blob });
 
       await refreshHistory();
     },
-    [historyStore, refreshHistory, renderStore]
+    [historyStore, refreshHistory, renderStore, entitlements.isEntitled]
+  );
+
+  const isJobEntitled = useCallback(
+    (job: Job) => jobIsEntitled(job, entitlements.isEntitled),
+    [entitlements.isEntitled]
   );
 
   const downloadFromHistory = useCallback(
     async (id: string) => {
+      const entry = history.find((row) => row.id === id);
+      if (!entry?.queue_use_id || !entry.file_identity) {
+        setNotice('That render is locked until this file is paid.');
+        return;
+      }
+      const decision = await entitlements.canExport(entry.queue_use_id, entry.file_identity);
+      if (!decision.allowed) {
+        setNotice('Full download stays locked until this file is paid.');
+        return;
+      }
       const record = await renderStore.get(id);
       if (record) download(record.blob, record.filename);
       else setNotice('That render is no longer stored in this browser.');
     },
-    [renderStore]
+    [entitlements, history, renderStore]
   );
 
-  const queue = useJobQueue({ options, onCompleted: recordHistory });
+  const queue = useJobQueue({ options, onCompleted: recordHistory, isEntitled: isJobEntitled });
 
   useEffect(() => audioEngine.subscribe(setEngineInfo), []);
   useEffect(() => warmEngineWhenIdle(), []);
   useEffect(() => void refreshHistory(), [refreshHistory]);
   useEffect(() => saveSettings(options), [options]);
   useEffect(() => savePresets(presets), [presets]);
+
+  const refreshEntitlements = entitlements.refresh;
+  useEffect(() => {
+    const ids = queue.jobs
+      .filter((job) => job.queueUseId && job.fileIdentity)
+      .map((job) => ({ queueUseId: job.queueUseId, fileIdentity: job.fileIdentity as string }));
+    if (ids.length === 0) return;
+    void refreshEntitlements(ids);
+  }, [queue.jobs, refreshEntitlements]);
 
   useEffect(() => {
     const applyFromUrl = () => {
@@ -159,6 +192,8 @@ function App() {
       ),
   ].filter((issue) => issue.level === 'error');
   const completed = queue.jobs.filter((job) => job.status === 'complete');
+  const paidCompleted = paidJobs(completed, entitlements.isEntitled);
+  const unpaidCompleted = completed.filter((job) => !isJobEntitled(job));
   const canProcess = queue.pendingCount > 0 && !queue.isProcessing && blockingIssues.length === 0;
 
   const copyShareUrl = useCallback(async () => {
@@ -173,13 +208,19 @@ function App() {
 
   const saveCompletedToFolder = useCallback(async () => {
     const files: FolderFile[] = [];
-    for (const job of completed) {
+    for (const job of paidCompleted) {
       if (!job.result) continue;
+      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+      if (!decision.allowed) continue;
       files.push({
         filename: job.result.filename,
         data: await job.result.blob.arrayBuffer(),
         mimeType: job.result.blob.type,
       });
+    }
+    if (files.length === 0) {
+      setNotice('Save to folder includes only paid files. Nothing in this batch is unlocked yet.');
+      return;
     }
     const result = await saveToFolder(files);
     if (result.status === 'saved') {
@@ -189,10 +230,82 @@ function App() {
     } else if (result.status === 'failed') {
       setNotice(result.error ?? 'Could not save to that folder.');
     }
-  }, [completed]);
+  }, [entitlements, paidCompleted]);
+
+  const downloadPaidJob = useCallback(
+    async (job: Job) => {
+      if (!job.result) return;
+      const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+      if (!decision.allowed) {
+        setNotice('Download stays locked until this file is paid.');
+        return;
+      }
+      if (jobNeedsFullEncode(job, true)) {
+        setNotice('This file is paid. Encode the full length, then download.');
+        queue.retry(job.id);
+        return;
+      }
+      download(job.result.blob, job.result.filename);
+    },
+    [entitlements, queue]
+  );
+
+  const payForJobs = useCallback(
+    async (jobs: Job[]) => {
+      const items = checkoutLineItems(
+        jobs
+          .filter((job) => job.queueUseId && job.fileIdentity)
+          .map((job) => ({
+            queueUseId: job.queueUseId,
+            fileIdentity: job.fileIdentity as string,
+            name: job.name,
+          }))
+      );
+      if (items.length === 0) {
+        setNotice('This file is not ready to purchase yet.');
+        return;
+      }
+      if (entitlements.isDevUnlockEnabled && !entitlements.isBackendConfigured) {
+        setNotice('Stripe is not configured. Use Unlock this file (dev) for a local test grant.');
+        return;
+      }
+      if (!entitlements.userId) {
+        setNotice('Sign in to pay for this file. Audio never goes to Stripe.');
+        return;
+      }
+      const result = await entitlements.createCheckout(items);
+      if ('error' in result) {
+        setNotice(result.error);
+        return;
+      }
+      window.location.assign(result.url);
+    },
+    [entitlements]
+  );
+
+  const unlockDevJob = useCallback(
+    (job: Job) => {
+      if (!job.fileIdentity) {
+        setNotice('Still hashing this file. Try again in a moment.');
+        return;
+      }
+      const decision = entitlements.grantDevUnlock(job.queueUseId, job.fileIdentity);
+      if (!decision.allowed) {
+        setNotice('Dev unlock is off. Downloads stay locked.');
+        return;
+      }
+      setNotice('This file is unlocked for download (dev grant). Other tracks stay locked.');
+    },
+    [entitlements]
+  );
 
   const exportStems = useCallback(async (job: Job) => {
     if (!job.result) return;
+    const decision = await entitlements.canExport(job.queueUseId, job.fileIdentity ?? '');
+    if (!decision.allowed) {
+      setNotice('Stems stay locked until this file is paid.');
+      return;
+    }
     setStemsJobId(job.id);
     try {
       const data = new Uint8Array(await job.result.blob.arrayBuffer());
@@ -221,7 +334,7 @@ function App() {
     } finally {
       setStemsJobId(null);
     }
-  }, []);
+  }, [entitlements]);
 
   return (
     <div className="min-h-screen">
@@ -237,7 +350,8 @@ function App() {
               </h1>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
                 Upmix stereo to 5.1 or 7.1 and re-encode to high resolution lossless — entirely in
-                your browser. Nothing is uploaded anywhere. Recipes, share URLs, folder export and a
+                your browser. Nothing is uploaded anywhere. Preview a track for free; each full
+                download is a separate payment for that file. Recipes, share URLs, folder export and a
                 remembered music library stay on this device.
               </p>
             </div>
@@ -245,6 +359,52 @@ function App() {
 
           <div className="flex flex-col items-end gap-2">
             <EngineBadge info={engineInfo} />
+            {entitlements.isAuthConfigured && (
+              <form
+                className="flex flex-wrap items-center justify-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (authEmail.trim()) void entitlements.signIn(authEmail.trim());
+                }}
+              >
+                {entitlements.userEmail ? (
+                  <>
+                    <span className="text-[11px] text-slate-400">{entitlements.userEmail}</span>
+                    <button
+                      type="button"
+                      onClick={() => void entitlements.signOut()}
+                      className="text-[11px] text-slate-500 underline underline-offset-2"
+                    >
+                      Sign out
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <label className="sr-only" htmlFor="pay-email">
+                      Email for per-file checkout
+                    </label>
+                    <input
+                      id="pay-email"
+                      type="email"
+                      required
+                      value={authEmail}
+                      onChange={(event) => setAuthEmail(event.target.value)}
+                      placeholder="Email to pay for a file"
+                      className="w-48 rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-[11px] text-slate-200"
+                    />
+                    <button
+                      type="submit"
+                      className="text-[11px] text-cyan-300 underline underline-offset-2"
+                    >
+                      Sign in
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
+            {entitlements.authNotice && (
+              <p className="max-w-xs text-right text-[11px] text-slate-500">{entitlements.authNotice}</p>
+            )}
             <a
               href="https://github.com/CyborgCommando11/AudioUpScaler"
               target="_blank"
@@ -302,27 +462,34 @@ function App() {
                     </button>
                   )}
 
-                  {completed.length > 1 && (
+                  {paidCompleted.length > 1 && (
                     <button
                       type="button"
                       onClick={() =>
-                        completed.forEach(
-                          (job, index) =>
-                            job.result &&
-                            setTimeout(
-                              () => download(job.result!.blob, job.result!.filename),
-                              index * 350
-                            )
+                        paidCompleted.forEach((job, index) =>
+                          job.result
+                            ? setTimeout(() => void downloadPaidJob(job), index * 350)
+                            : undefined
                         )
                       }
                       className="flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-white/30"
                     >
                       <Download className="h-4 w-4" />
-                      Download all ({completed.length})
+                      Download all ({paidCompleted.length} paid)
                     </button>
                   )}
 
-                  {completed.length > 0 && (
+                  {unpaidCompleted.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void payForJobs(unpaidCompleted)}
+                      className="flex items-center gap-2 rounded-xl border border-amber-400/40 px-4 py-2.5 text-sm font-medium text-amber-100 transition-colors hover:border-amber-300/60"
+                    >
+                      Pay for {unpaidCompleted.length} file{unpaidCompleted.length === 1 ? '' : 's'}
+                    </button>
+                  )}
+
+                  {paidCompleted.length > 0 && (
                     <button
                       type="button"
                       onClick={() => void saveCompletedToFolder()}
@@ -383,9 +550,13 @@ function App() {
                     onOverride={queue.setJobOverride}
                     onExportStems={(target) => void exportStems(target)}
                     stemsBusy={stemsJobId === job.id}
-                    onDownload={(target) =>
-                      target.result && download(target.result.blob, target.result.filename)
-                    }
+                    downloadLocked={!isJobEntitled(job)}
+                    needsFullEncode={jobNeedsFullEncode(job, isJobEntitled(job))}
+                    onEncodeFull={(target) => queue.retry(target.id)}
+                    onPay={(target) => void payForJobs([target])}
+                    onDevUnlock={unlockDevJob}
+                    devUnlockEnabled={entitlements.isDevUnlockEnabled}
+                    onDownload={(target) => void downloadPaidJob(target)}
                   />
                 ))}
               </div>
@@ -395,6 +566,9 @@ function App() {
               entries={history}
               mode={historyMode}
               downloadableIds={storedRenders}
+              entitledIds={
+                new Set(history.filter((entry) => entry.entitled).map((entry) => entry.id))
+              }
               onDownload={downloadFromHistory}
               onClear={async () => {
                 await Promise.all([historyStore.clear(), renderStore.clear()]);
@@ -437,8 +611,8 @@ function App() {
 
         <footer className="mt-12 border-t border-white/5 pt-6 text-center text-xs text-slate-600">
           <p>
-            Powered by FFmpeg compiled to WebAssembly. Audio never leaves your device — only the
-            render metadata is stored in history.
+            Powered by FFmpeg compiled to WebAssembly. Audio never leaves your device and is never
+            sent to Stripe. Preview is free; each full download is a separate per-file payment.
           </p>
         </footer>
       </div>
