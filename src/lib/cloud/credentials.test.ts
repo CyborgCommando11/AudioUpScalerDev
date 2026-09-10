@@ -3,7 +3,10 @@ import {
   clearByoCredentials,
   hostedCredentials,
   loadByoCredentials,
+  normaliseProjectUrl,
+  projectRefFrom,
   saveByoCredentials,
+  sqlEditorUrlFor,
   validateAnonKey,
   validateSupabaseCredentials,
   validateSupabaseUrl,
@@ -35,6 +38,57 @@ describe('validateSupabaseUrl', () => {
     expect(validateSupabaseUrl('https://abcd.supabase.co')).toBeUndefined();
     expect(validateSupabaseUrl('http://127.0.0.1:54321')).toBeUndefined();
     expect(validateSupabaseUrl('http://localhost:54321')).toBeUndefined();
+  });
+});
+
+describe('normaliseProjectUrl', () => {
+  it('expands a bare project ref', () => {
+    expect(normaliseProjectUrl('abc123')).toBe('https://abc123.supabase.co');
+  });
+
+  it('trims whitespace and trailing slashes', () => {
+    expect(normaliseProjectUrl('  https://abcd.supabase.co///  ')).toBe(
+      'https://abcd.supabase.co'
+    );
+    expect(normaliseProjectUrl(' abc123/ ')).toBe('https://abc123.supabase.co');
+  });
+
+  it('adds the scheme to a bare host and drops any path', () => {
+    expect(normaliseProjectUrl('abcd.supabase.co')).toBe('https://abcd.supabase.co');
+    expect(normaliseProjectUrl('https://abcd.supabase.co/rest/v1')).toBe(
+      'https://abcd.supabase.co'
+    );
+  });
+
+  it('recovers the API URL from a pasted dashboard link', () => {
+    expect(normaliseProjectUrl('https://supabase.com/dashboard/project/abc123/settings/api')).toBe(
+      'https://abc123.supabase.co'
+    );
+  });
+
+  it('keeps a local project on http', () => {
+    expect(normaliseProjectUrl('localhost:54321')).toBe('http://localhost:54321');
+    expect(normaliseProjectUrl('http://127.0.0.1:54321/')).toBe('http://127.0.0.1:54321');
+  });
+
+  it('leaves nonsense alone so validation can explain it', () => {
+    expect(normaliseProjectUrl('not-a-url')).toBe('not-a-url');
+    expect(validateSupabaseUrl('not-a-url')).toMatch(/valid project URL/i);
+  });
+});
+
+describe('project ref helpers', () => {
+  it('reads the ref out of a hosted URL', () => {
+    expect(projectRefFrom('abc123')).toBe('abc123');
+    expect(projectRefFrom('https://abc123.supabase.co')).toBe('abc123');
+    expect(projectRefFrom('http://localhost:54321')).toBeNull();
+  });
+
+  it('deep links to that project’s SQL editor', () => {
+    expect(sqlEditorUrlFor('abc123')).toBe(
+      'https://supabase.com/dashboard/project/abc123/sql/new'
+    );
+    expect(sqlEditorUrlFor('http://localhost:54321')).toBeNull();
   });
 });
 

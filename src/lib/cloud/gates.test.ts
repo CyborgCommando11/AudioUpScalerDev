@@ -82,4 +82,42 @@ describe('decideCloudUpload', () => {
       })
     ).toEqual({ allowed: false, reason: 'missing-audio' });
   });
+
+  it('drops the paid and preview refusals once payments are disabled', () => {
+    expect(
+      decideCloudUpload({
+        ...ids,
+        entitled: false,
+        previewSeconds: 30,
+        authenticated: true,
+        configured: true,
+        paymentsEnabled: false,
+      })
+    ).toEqual({ allowed: true, reason: 'paid' });
+  });
+
+  it('still requires ownership and audio with payments disabled', () => {
+    expect(
+      decideCloudUpload({
+        ...ids,
+        entitled: true,
+        previewSeconds: 0,
+        authenticated: false,
+        configured: true,
+        paymentsEnabled: false,
+      })
+    ).toEqual({ allowed: false, reason: 'unauthenticated' });
+
+    expect(
+      decideCloudUpload({
+        ...ids,
+        byteLength: 0,
+        entitled: true,
+        previewSeconds: 0,
+        authenticated: true,
+        configured: true,
+        paymentsEnabled: false,
+      })
+    ).toEqual({ allowed: false, reason: 'missing-audio' });
+  });
 });
