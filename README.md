@@ -4,7 +4,8 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 
 ## Features
 
-- **Surround upmixing** from any stereo or mono source to 5.1 or 7.1, with three upmix engines that trade simplicity for spatial realism.
+- **Surround upmixing** from any stereo or mono source to 5.1 or 7.1, with engines that trade simplicity for spatial realism — Direct, Matrix, Cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-managed Direct, Downmix-safe, Passthrough remix, and Custom.
+- **Spatial fine-tuning mix desk** — front width, centre extract, independent rear/side level and delay, separate surround HPF/LPF, optional front HPF, polarity invert, surround `aecho`, LFE slope, and named snapshots (Film, Music, Night, Dialogue, Club).
 - **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC, Opus and MP3.
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
 - **A/B preview player** that switches between the original and the render without losing the playhead, drawn over a waveform generated from the decoded audio.
@@ -13,38 +14,51 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Renders kept on disk** in IndexedDB, so entries in the history panel stay downloadable after a reload, with the oldest evicted once the store passes 512 MB.
 - **Runtime capability probing** — the app asks the loaded FFmpeg build which encoders it actually has and disables the rest instead of failing mid-render.
 - **Crash recovery** — a WebAssembly trap discards the core and reloads it for the next render instead of poisoning the rest of the batch.
-- **Format validation with one-click fixes**: incompatible combinations (ALAC at 7.1, 192 kHz AAC, surround MP3) are caught before encoding starts and can be repaired from the warning itself.
+- **Named recipes** — save engine + spatial desk + codec in this browser and apply them as a single patch. Copy a share URL that holds settings only, never audio.
+- **Save to folder** for album batches (`showDirectoryPicker`), with a download fallback when the picker is missing.
+- **Remembered music folder** — pick a library directory; this browser stores the handle and can re-open it later with `queryPermission` / `requestPermission` instead of the full picker. Browse and filter audio (including one album subfolder) into the queue. The file input stays as the fallback when File System Access is missing.
+- **Channel stems** — export 6 or 8 mono WAVs from a completed 5.1 / 7.1 render for a DAW.
+- **Metadata copy** — title, album and (when present) cover art are mapped into FLAC / ALAC / M4A.
+- **Headphone and speaker preview** — HRTF fold for headphones, or discrete 5.1 / 7.1 when the OS device reports enough channels.
+- **Per-track overrides** — one file in a batch can use a different engine or recipe than the desk.
 - **Loudness normalisation** to an EBU R128 target between -24 and -8 LUFS.
 - **Render history** in Supabase when it is configured, in `localStorage` when it is not, with an automatic fallback if the cloud call fails.
 - **Offline-capable core**: the 32 MB ffmpeg.wasm core is served from the app's own origin, with unpkg as a fallback.
 
 ## How the upmix works
 
-Every render starts by folding the source to stereo (`aformat=channel_layouts=stereo`), so mono and multichannel inputs both have a predictable starting point. From there the selected preset builds the surround field.
+Every render except **Passthrough remix** starts by folding the source to stereo (`aformat=channel_layouts=stereo`), so mono and multichannel inputs both have a predictable starting point. From there the selected engine builds the surround field.
 
 | Preset | Signal flow | Best for |
 | --- | --- | --- |
 | **Direct copy** | Front pair is duplicated into every surround channel; centre carries the mid signal; LFE stays silent. | Maximum level and width, at the cost of fully correlated channels. |
-| **Matrix decode** | A single `pan` matrix derives the centre from `0.5·(L+R)` and the surrounds from the `L−R` difference signal. | A fast, single-pass upmix that already separates ambience from the front image. |
-| **Cinematic** | Matrix decode split into branches: the LFE is low-passed at the crossover, the surrounds are high-passed at the same corner, and the rear pair is delayed with the side pair at half that delay. | The most convincing result — decorrelated rears with a real bass management split. |
+| **Matrix decode** | A single `pan` matrix using the shared mix desk: centre from mid, surrounds from the `L−R` difference, with width, extract, independent rear/side levels and polarity. | A fast, single-pass upmix that already separates ambience from the front image. |
+| **Cinematic** | The same mix desk split into branches: independent LFE low-pass (with slope) and surround high-pass, optional surround low-pass / front high-pass / `aecho`, then independent rear and side delays. | The most convincing general result — decorrelated rears with a real bass management split. |
+| **Dialogue / Night** | Cinematic graph with a hotter centre, ducked surrounds, a stronger LFE low-pass (capped at 80 Hz, 24 dB/oct) and light `acompressor` on FC. | Speech, late listening, centre-forward mixes. |
+| **Music / Concert** | Cinematic graph with a weaker centre, wider fronts, hall `aecho` on the surrounds and a quiet LFE. | Music that should stay wide rather than anchored to the centre speaker. |
+| **Decorrelated ambient** | Cinematic graph plus a 10 ms Haas delay on FR and mild `aphaser` / `aecho` on the surrounds. | Rooms where correlated surrounds collapse to mono. |
+| **Bass-managed Direct** | Direct-style front-pair copies into the surrounds, but LFE is the mid signal through the crossover instead of silence. | Loud, wide copy with a real sub channel. |
+| **Downmix-safe** | In-phase pan coefficients (no delay, no polarity invert) that fold back to stereo without combing. | Mixes that may later be listened to in stereo. |
+| **Passthrough remix** | Skips the stereo fold and remaps the source layout to the target with `aformat=channel_layouts=…`. | Sources that are already 5.1 or 7.1. |
+| **Custom** | The cinematic graph with every spatial control unlocked. | A user-owned mix on the full desk. |
 
-The cinematic preset builds a `filter_complex` graph that ends in a `join` filter:
+The cinematic, Dialogue / Night, Music / Concert, Decorrelated ambient, Bass-managed Direct and Custom engines build a `filter_complex` graph that ends in a `join` filter (cinematic 7.1 defaults shown):
 
 ```
 [0:a]aformat=channel_layouts=stereo[src];
 [src]asplit=4[fr][ce][lf][su];
 [fr]pan=stereo|c0=c0|c1=c1[front];
 [ce]pan=mono|c0=0.35*c0+0.35*c1[center];
-[lf]pan=mono|c0=0.4*c0+0.4*c1,lowpass=f=110[lfe];
-[su]pan=stereo|c0=0.6*c0-0.6*c1|c1=0.6*c1-0.6*c0,highpass=f=110[surround];
+[lf]pan=mono|c0=0.4*c0+0.4*c1,lowpass=f=110:poles=2[lfe];
+[su]pan=stereo|c0=c0-c1|c1=c1-c0,highpass=f=110[surround];
 [surround]asplit=2[surb][surs];
-[surb]adelay=18|18:all=1[back];
-[surs]adelay=9|9:all=1[side];
+[surb]volume=0.6,adelay=18|18:all=1[back];
+[surs]volume=0.6,adelay=9|9:all=1[side];
 [front][center][lfe][back][side]join=inputs=5:channel_layout=7.1:
   map=0.0-FL|0.1-FR|1.0-FC|2.0-LFE|3.0-BL|3.1-BR|4.0-SL|4.1-SR[aout]
 ```
 
-Centre level, surround level, LFE level, crossover frequency and surround delay are all adjustable under **Spatial fine-tuning**. If a build of FFmpeg lacks the `asplit`/`join` filters, the engine automatically retries the render with the single-pass matrix graph.
+**Spatial fine-tuning** is a shared mix desk: front width, centre extract, independent rear vs side level and delay (7.1 defaults 18 ms / 9 ms), surround HPF separate from LFE LPF, surround LPF, optional front HPF, polarity invert, surround `aecho` (mix / delay / decay), and LFE slope. Named snapshots (Film, Music, Night, Dialogue, Club) apply as patches. Each engine enables only the knobs its graph actually reads — matrix honours width, extract, levels and polarity; delay, crossovers and echo need a branched engine; Passthrough remix ignores the desk. If a build of FFmpeg lacks the `asplit`/`join` filters, the engine automatically retries the render with the single-pass matrix graph.
 
 ## Format support
 
@@ -107,17 +121,22 @@ src/
   audio/
     codecs.ts     Codec, layout and preset tables plus option validation
     command.ts    Filter graph and FFmpeg argument construction, log parsing
-    engine.ts     Core loading, capability probing, encoding, cancellation
+    engine.ts     Core loading, capability probing, encoding, stem export, cancellation
     analyze.ts    Web Audio decoding, waveform peaks and loudness measurement
     format.ts     Human-readable byte, duration and bitrate formatting
+    playback.ts   HRTF / discrete / ITU-fold preview graph
+    stems.ts      Channel-split argument lists for DAW stems
   components/     Drop zone, settings panel, job cards, compare player, history
   hooks/
-    useJobQueue.ts  Sequential batch processing and job state
+    useJobQueue.ts  Sequential batch processing, job state, per-job overrides
   lib/
     supabase.ts    Optional client
     history.ts     Local, Supabase and fallback history stores
     renderStore.ts IndexedDB storage for rendered audio, with eviction
-    settings.ts    Persisted, validated render settings
+    settings.ts    Persisted, validated render settings (patch helpers)
+    presets.ts     Named user recipes in localStorage
+    shareUrl.ts    Settings-only hash / query recipes
+    folderSave.ts  showDirectoryPicker album export + download fallback
 ```
 
 `src/audio` holds pure logic with no React dependency, which is what the majority of the test suite exercises.
@@ -135,5 +154,5 @@ The suite covers option validation, filter graph construction, log parsing, wave
 - Requires a browser with WebAssembly and Web Audio — current Chrome, Edge, Firefox and Safari all qualify.
 - The core is single-threaded, so encoding is roughly real-time on a laptop; a five minute track takes a few minutes to render.
 - The whole file is held in memory, so very large files are limited by the tab's memory budget.
-- Waveforms and the preview player depend on the browser being able to decode the format. Playback of 7.1 FLAC is downmixed by the browser; the downloaded file keeps all channels.
-- Multichannel sources are folded to stereo before being upmixed, so this is not a passthrough remux tool.
+- Waveforms and the preview player depend on the browser being able to decode the format. Surround preview uses Web Audio: Auto plays discrete channels when the OS device reports 5.1/7.1, otherwise an HRTF headphone fold. The downloaded file always keeps every channel.
+- Multichannel sources are folded to stereo before being upmixed, except when the Passthrough remix engine is selected.

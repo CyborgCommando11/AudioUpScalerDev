@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Split,
   Loader2,
   Music4,
   RotateCcw,
@@ -12,9 +13,13 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import { Job, JobStatus } from '../types/audio';
-import { CODECS, formatSampleRate, LAYOUTS } from '../audio/codecs';
+import { Job, JobStatus, ProcessingOptions, UpmixPresetId } from '../types/audio';
+import { CODECS, formatSampleRate, LAYOUTS, UPMIX_PRESET_ORDER, UPMIX_PRESETS } from '../audio/codecs';
+import { layoutHasStems } from '../audio/stems';
+import { SPATIAL_SNAPSHOTS } from '../audio/spatial';
 import { formatBytes, formatDbfs, formatDuration, formatElapsed } from '../audio/format';
+import { effectiveJobOptions } from '../lib/settings';
+import { UserPreset } from '../lib/presets';
 import { ChannelMeter } from './ChannelMeter';
 import { ComparePlayer } from './ComparePlayer';
 import { Waveform } from './Waveform';
@@ -24,6 +29,12 @@ interface JobCardProps {
   onRemove: (id: string) => void;
   onDownload: (job: Job) => void;
   onRetry: (id: string) => void;
+  compareJob?: Job;
+  batchOptions?: ProcessingOptions;
+  presets?: UserPreset[];
+  onOverride?: (id: string, patch: Partial<ProcessingOptions> | undefined) => void;
+  onExportStems?: (job: Job) => void;
+  stemsBusy?: boolean;
 }
 
 const STATUS_STYLES: Record<JobStatus, { label: string; className: string }> = {
@@ -99,16 +110,39 @@ function ConversionSummary({ job }: { job: Job }) {
   );
 }
 
-export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
+function snapshotLabel(job: Job, fallback: string): string {
+  const id = job.options.spatialSnapshotId;
+  return id ? SPATIAL_SNAPSHOTS[id].label : fallback;
+}
+
+export function JobCard({
+  job,
+  onRemove,
+  onDownload,
+  onRetry,
+  compareJob,
+  batchOptions,
+  presets = [],
+  onOverride,
+  onExportStems,
+  stemsBusy = false,
+}: JobCardProps) {
   const originalUrl = useMemo(() => URL.createObjectURL(job.file), [job.file]);
 
   useEffect(() => () => URL.revokeObjectURL(originalUrl), [originalUrl]);
 
   const status = STATUS_STYLES[job.status];
   const busy = job.status === 'analyzing' || job.status === 'loading' || job.status === 'processing';
-  const codec = CODECS[job.options.codec];
+  const desk = batchOptions ?? job.options;
+  const liveOptions =
+    job.status === 'queued' || job.status === 'cancelled' || job.status === 'error'
+      ? effectiveJobOptions(desk, job.optionsOverride)
+      : job.options;
+  const codec = CODECS[liveOptions.codec];
   const sizeDelta =
     job.result && job.size > 0 ? job.result.blob.size / job.size : null;
+  const customised = Boolean(job.optionsOverride && Object.keys(job.optionsOverride).length > 0);
+  const showOverride = Boolean(onOverride) && (job.status === 'queued' || job.status === 'cancelled');
 
   return (
     <article className="animate-fade-up panel overflow-hidden p-5">
@@ -131,17 +165,26 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
           </h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
             <span>{formatBytes(job.size)}</span>
-            {job.analysis && (
+            {job.analysis && job.analysis.durationSeconds > 0 && (
               <>
                 <span aria-hidden>•</span>
                 <span>{formatDuration(job.analysis.durationSeconds)}</span>
+              </>
+            )}
+            {job.analysis && job.analysis.channels > 0 && (
+              <>
                 <span aria-hidden>•</span>
                 <span>{job.analysis.channels === 1 ? 'mono' : `${job.analysis.channels} ch`}</span>
               </>
             )}
             <span aria-hidden>•</span>
             <span>
-              → {codec.shortLabel} {LAYOUTS[job.options.layout].label}
+              → {codec.shortLabel} {LAYOUTS[liveOptions.layout].label}
+              {customised && (
+                <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+                  This track
+                </span>
+              )}
             </span>
           </p>
         </div>
@@ -182,7 +225,80 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
         </div>
       )}
 
-      {job.status === 'queued' && job.analysis && (
+      {job.notice && (
+        <p
+          role="status"
+          className="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+        >
+          {job.notice}
+        </p>
+      )}
+
+      {showOverride && onOverride && (
+        <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+          <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Per-track override
+          </p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-[9rem] flex-1 text-[11px] text-slate-400">
+              Engine
+              <select
+                className="select-input mt-1 py-1.5 text-xs"
+                aria-label={`Engine for ${job.name}`}
+                value={liveOptions.preset}
+                onChange={(event) =>
+                  onOverride(job.id, {
+                    ...job.optionsOverride,
+                    preset: event.target.value as UpmixPresetId,
+                  })
+                }
+              >
+                {UPMIX_PRESET_ORDER.map((id) => (
+                  <option key={id} value={id}>
+                    {UPMIX_PRESETS[id].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {presets.length > 0 && (
+              <label className="min-w-[9rem] flex-1 text-[11px] text-slate-400">
+                Recipe
+                <select
+                  className="select-input mt-1 py-1.5 text-xs"
+                  aria-label={`Recipe for ${job.name}`}
+                  value=""
+                  onChange={(event) => {
+                    const preset = presets.find((entry) => entry.id === event.target.value);
+                    if (preset) onOverride(job.id, preset.options);
+                  }}
+                >
+                  <option value="">Apply a saved recipe…</option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              disabled={!customised}
+              onClick={() => onOverride(job.id, undefined)}
+              className="rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-40"
+            >
+              Follow batch
+            </button>
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+            {customised
+              ? `${UPMIX_PRESETS[liveOptions.preset].label} · ${CODECS[liveOptions.codec].shortLabel} ${LAYOUTS[liveOptions.layout].label} for this file only.`
+              : 'Uses the batch render settings until you change them here.'}
+          </p>
+        </div>
+      )}
+
+      {job.status === 'queued' && job.analysis && job.analysis.peaks.length > 0 && (
         <div className="mt-4">
           <Waveform peaks={job.analysis.peaks} height={44} gradient={['#475569', '#64748b']} />
         </div>
@@ -221,6 +337,11 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
             processedUrl={job.result.url}
             originalPeaks={job.analysis?.peaks ?? []}
             processedPeaks={job.result.peaks.length > 0 ? job.result.peaks : (job.analysis?.peaks ?? [])}
+            processedLabel={snapshotLabel(job, 'Processed')}
+            alternateUrl={compareJob?.result?.url}
+            alternatePeaks={compareJob?.result?.peaks ?? []}
+            alternateLabel={compareJob ? snapshotLabel(compareJob, 'Other render') : undefined}
+            layout={job.options.layout}
           />
 
           <ChannelMeter
@@ -233,14 +354,31 @@ export function JobCard({ job, onRemove, onDownload, onRetry }: JobCardProps) {
               <Waves className="h-3.5 w-3.5 flex-shrink-0" />
               <span className="truncate font-mono">{job.result.filename}</span>
             </span>
-            <button
-              type="button"
-              onClick={() => onDownload(job)}
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
-            >
-              <Download className="h-4 w-4" />
-              Download
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onExportStems && layoutHasStems(job.options.layout) && (
+                <button
+                  type="button"
+                  disabled={stemsBusy}
+                  onClick={() => onExportStems(job)}
+                  className="flex items-center gap-2 rounded-xl border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-cyan-200 disabled:opacity-40"
+                >
+                  {stemsBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Split className="h-4 w-4" />
+                  )}
+                  Stems
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onDownload(job)}
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform hover:scale-[1.02]"
+              >
+                <Download className="h-4 w-4" />
+                Download
+              </button>
+            </div>
           </div>
         </div>
       )}
