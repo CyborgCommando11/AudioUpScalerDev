@@ -263,6 +263,13 @@ export async function analyseAudio(
   }
 }
 
+export function sourceMayCarryCover(file: { name: string; type?: string }): boolean {
+  return (
+    /\.(flac|mp3|m4a|mp4|aac|alac|ogg|opus|aiff|aif|wma)$/i.test(file.name) ||
+    /flac|mpeg|mp4|m4a|aac|ogg|aiff/i.test(file.type ?? '')
+  );
+}
+
 export interface SourceInspect {
   analysis?: AudioAnalysis;
   notice?: string;
@@ -296,7 +303,8 @@ export async function inspectSource(
   };
 
   if (plan.kind === 'skip') {
-    const fromProbe = headerDuration == null ? await probed() : null;
+    const fromProbe =
+      headerDuration == null || sourceMayCarryCover(file) ? await probed() : null;
     const duration = headerDuration ?? fromProbe?.durationSeconds ?? null;
 
     return {
@@ -309,11 +317,18 @@ export async function inspectSource(
   const analysis = await analyseAudio(file, 240, { maxBytes: plan.maxBytes });
   if (analysis) {
     let source: SourceStreamInfo | undefined;
+    const needsProbe =
+      headerDuration == null && analysis.durationSeconds <= 0
+        ? true
+        : sourceMayCarryCover(file);
     if (headerDuration != null) {
       analysis.durationSeconds = headerDuration;
-    } else if (analysis.durationSeconds <= 0) {
+    }
+    if (needsProbe) {
       const fromProbe = await probed();
-      if (fromProbe?.durationSeconds) analysis.durationSeconds = fromProbe.durationSeconds;
+      if (fromProbe?.durationSeconds && analysis.durationSeconds <= 0) {
+        analysis.durationSeconds = fromProbe.durationSeconds;
+      }
       source = fromProbe?.stream ?? undefined;
     }
     return { analysis, source };

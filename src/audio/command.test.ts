@@ -121,7 +121,7 @@ describe('buildFilterGraph', () => {
     );
 
     expect(graph.value).toContain('c0=c1-c0');
-    expect(graph.value).toContain('aecho=1:0.88:50:0.4');
+    expect(graph.value).toContain('aecho=0.88:1:50:0.4');
     expect(graph.value).toContain('highpass=f=180');
     expect(graph.value).toContain('lowpass=f=8000');
     expect(graph.value).toContain('highpass=f=90');
@@ -168,9 +168,12 @@ describe('buildFilterGraph', () => {
   });
 
   it('copies the fronts for bass-managed Direct and low-passes a real LFE', () => {
-    const graph = buildFilterGraph(base({ preset: 'bassDirect', layout: '7.1' }));
+    const graph = buildFilterGraph(
+      base({ preset: 'bassDirect', layout: '7.1', frontWidth: 0.4, centerExtract: 0.5 })
+    );
 
     expect(graph.kind).toBe('filter_complex');
+    expect(graph.value).toContain('pan=stereo|c0=c0|c1=c1');
     expect(graph.value).toContain('asplit=3[fr][ce][lf]');
     expect(graph.value).toContain('asplit=3[front][back][side]');
     expect(graph.value).toContain('lowpass=f=110');

@@ -8,6 +8,8 @@ import {
   estimateOutputBytes,
   formatSampleRate,
   isUpmixPresetId,
+  isCodecId,
+  isLayoutId,
   losslessBitrateKbps,
   renderedSeconds,
   resolveEncoder,
@@ -226,5 +228,9 @@ describe('upmix preset catalog', () => {
   it('rejects unknown preset ids', () => {
     expect(isUpmixPresetId('neural')).toBe(false);
     expect(isUpmixPresetId('direct')).toBe(true);
+    expect(isUpmixPresetId('toString')).toBe(false);
+    expect(isUpmixPresetId('constructor')).toBe(false);
+    expect(isCodecId('toString')).toBe(false);
+    expect(isLayoutId('constructor')).toBe(false);
   });
 });

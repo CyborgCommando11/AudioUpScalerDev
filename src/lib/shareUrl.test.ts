@@ -70,4 +70,15 @@ describe('shareable settings URLs', () => {
     expect(applied.preset).toBe('dialogue');
     expect(applied.previewSeconds).toBe(15);
   });
+
+  it('rejects inherited Object keys as engine or codec ids', () => {
+    const token = encodeJsonHash({
+      k: SETTINGS_URL_KIND,
+      preset: 'toString',
+      codec: 'constructor',
+    });
+    const applied = settingsFromLocation({ hash: `#s=${token}`, search: '' });
+    expect(applied.preset).toBe(DEFAULT_OPTIONS.preset);
+    expect(applied.codec).toBe(DEFAULT_OPTIONS.codec);
+  });
 });

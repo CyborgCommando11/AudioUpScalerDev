@@ -148,7 +148,7 @@ export function surroundEchoFilter(spatial: SpatialSettings): string | null {
   const delay = Math.round(spatial.surroundEchoMs);
   const mix = spatial.surroundEchoMix;
   if (delay <= 0 || mix <= 0) return null;
-  return `aecho=1:${coef(mix)}:${delay}:${coef(spatial.surroundEchoDecay)}`;
+  return `aecho=${coef(mix)}:1:${delay}:${coef(spatial.surroundEchoDecay)}`;
 }
 
 export const SPATIAL_LIMITS: Record<
@@ -315,7 +315,7 @@ export const ITU_SPATIAL_KEYS: SpatialKey[] = [
   'centerExtract',
 ];
 
-export const DIRECT_SPATIAL_KEYS: SpatialKey[] = ['centerLevel', 'lfeLevel'];
+export const DIRECT_SPATIAL_KEYS: SpatialKey[] = ['centerLevel'];
 
 export const BASS_DIRECT_SPATIAL_KEYS: SpatialKey[] = [
   'centerLevel',
@@ -357,7 +357,7 @@ export function spatialControlEnabled(
 
 const ENGINE_HINTS: Record<UpmixPresetId, string> = {
   direct:
-    'Direct copy only uses centre and LFE levels. Surrounds are duplicates of the fronts; LFE stays silent.',
+    'Direct copy only uses the centre level. Surrounds are duplicates of the fronts; LFE stays silent. Use Bass-managed Direct when you want a crossover-fed LFE.',
   matrix:
     'Matrix honours width, extract, levels and polarity in the pan chain. Delay, crossovers and echo need a branched engine.',
   cinematic:
@@ -544,9 +544,40 @@ export function parseSpatialJson(raw: string): Partial<ProcessingOptions> {
     spatial?: Partial<SpatialSettings>;
   };
 
-  if (parsed.kind !== SPATIAL_JSON_KIND || !parsed.spatial || typeof parsed.spatial !== 'object') {
+  if (
+    parsed.kind !== SPATIAL_JSON_KIND ||
+    !parsed.spatial ||
+    typeof parsed.spatial !== 'object' ||
+    Array.isArray(parsed.spatial) ||
+    Object.keys(parsed.spatial).length === 0
+  ) {
     throw new Error('Not an AudioUpScaler spatial snapshot file.');
   }
 
-  return { ...clampSpatialPatch(parsed.spatial), spatialSnapshotId: null };
+  const spatial = clampSpatialPatch(parsed.spatial);
+  const rawSpatial = parsed.spatial;
+
+  if (typeof rawSpatial.rearLevel !== 'number' && typeof rawSpatial.surroundLevel === 'number') {
+    spatial.rearLevel = spatial.surroundLevel;
+    spatial.sideLevel = spatial.surroundLevel;
+  }
+  if (typeof rawSpatial.sideLevel !== 'number' && typeof rawSpatial.surroundLevel === 'number') {
+    spatial.sideLevel = spatial.surroundLevel;
+  }
+  if (typeof rawSpatial.rearDelayMs !== 'number' && typeof rawSpatial.surroundDelayMs === 'number') {
+    spatial.rearDelayMs = spatial.surroundDelayMs;
+  }
+  if (typeof rawSpatial.sideDelayMs !== 'number' && typeof rawSpatial.surroundDelayMs === 'number') {
+    spatial.sideDelayMs = clampNumber(
+      (spatial.surroundDelayMs ?? BASE_SPATIAL.surroundDelayMs) / 2,
+      0,
+      80,
+      BASE_SPATIAL.sideDelayMs
+    );
+  }
+
+  return {
+    ...spatial,
+    spatialSnapshotId: matchingSnapshotId({ ...BASE_SPATIAL, ...spatial } as ProcessingOptions),
+  };
 }

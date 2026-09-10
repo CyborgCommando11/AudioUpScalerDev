@@ -1,13 +1,13 @@
 import { ProcessingOptions } from '../types/audio';
 import {
-  CODECS,
   DEFAULT_OPTIONS,
+  isCodecId,
+  isLayoutId,
   isUpmixPresetId,
-  LAYOUTS,
   PREVIEW_LENGTHS,
   SAMPLE_RATES,
 } from '../audio/codecs';
-import { BASE_SPATIAL, clampSpatialPatch } from '../audio/spatial';
+import { BASE_SPATIAL, clampSpatialPatch, matchingSnapshotId } from '../audio/spatial';
 
 export const SETTINGS_KEY = 'audio-upscaler.settings.v1';
 
@@ -26,8 +26,8 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   const input = raw as Partial<ProcessingOptions>;
   const merged: ProcessingOptions = { ...DEFAULT_OPTIONS };
 
-  if (input.codec && input.codec in CODECS) merged.codec = input.codec;
-  if (input.layout && input.layout in LAYOUTS) merged.layout = input.layout;
+  if (isCodecId(input.codec)) merged.codec = input.codec;
+  if (isLayoutId(input.layout)) merged.layout = input.layout;
   if (isUpmixPresetId(input.preset)) merged.preset = input.preset;
   if (typeof input.sampleRate === 'number' && SAMPLE_RATES.includes(input.sampleRate as never)) {
     merged.sampleRate = input.sampleRate;
@@ -76,6 +76,8 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
     input.spatialSnapshotId === 'club'
   ) {
     merged.spatialSnapshotId = input.spatialSnapshotId;
+  } else {
+    merged.spatialSnapshotId = matchingSnapshotId(merged);
   }
 
   return merged;

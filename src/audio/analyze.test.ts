@@ -14,6 +14,7 @@ import {
   resetSharedAudioContext,
   scalePeaks,
   shouldSkipWaveform,
+  sourceMayCarryCover,
   summarise,
   toDbfs,
   WAVEFORM_PREFIX_BYTES,
@@ -340,5 +341,28 @@ describe('inspectSource', () => {
 
     expect(inspected.notice).toBe(LARGE_FILE_NOTICE);
     expect(inspected.analysis).toBeUndefined();
+  });
+
+  it('probes containers that may carry cover art even when a header duration exists', async () => {
+    expect(sourceMayCarryCover({ name: 'album.flac', type: 'audio/flac' })).toBe(true);
+    expect(sourceMayCarryCover({ name: 'scratch.wav', type: 'audio/wav' })).toBe(false);
+
+    const probe = vi.fn().mockResolvedValue({
+      durationSeconds: 12,
+      stream: {
+        codec: 'flac',
+        sampleRate: 44100,
+        layout: 'stereo',
+        bitrateKbps: null,
+        hasCover: true,
+      },
+    });
+
+    const file = new File(['fLaC'], 'album.flac', { type: 'audio/flac' });
+    Object.defineProperty(file, 'size', { value: WAVEFORM_SKIP_BYTES });
+    const inspected = await inspectSource(file, probe);
+
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(inspected.source?.hasCover).toBe(true);
   });
 });

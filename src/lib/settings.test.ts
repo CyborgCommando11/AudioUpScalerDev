@@ -81,6 +81,19 @@ describe('normaliseSettings', () => {
     expect(normaliseSettings({ preset: 'bassDirect' }).preset).toBe('bassDirect');
     expect(normaliseSettings({ preset: 'passthrough' }).preset).toBe('passthrough');
     expect(normaliseSettings({ preset: 'neural' }).preset).toBe(DEFAULT_OPTIONS.preset);
+    expect(normaliseSettings({ preset: 'toString' as never }).preset).toBe(DEFAULT_OPTIONS.preset);
+    expect(normaliseSettings({ codec: 'constructor' as never }).codec).toBe(DEFAULT_OPTIONS.codec);
+  });
+
+  it('infers the snapshot id when persisted settings omit it', () => {
+    const merged = normaliseSettings({
+      centerLevel: DEFAULT_OPTIONS.centerLevel,
+      rearLevel: DEFAULT_OPTIONS.rearLevel,
+    });
+    expect(merged.spatialSnapshotId).toBe('film');
+
+    const custom = normaliseSettings({ centerLevel: 1.1, rearLevel: 0.2 });
+    expect(custom.spatialSnapshotId).toBeNull();
   });
 });
 

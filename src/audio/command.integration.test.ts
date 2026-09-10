@@ -312,6 +312,27 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     expect(peaks[2]).toBeLessThan(peaks[0]);
   });
 
+  it('renders a custom matrix desk with width, extract and polarity', () => {
+    const stream = encode(
+      'custom-matrix.wav',
+      base({
+        codec: 'wav',
+        preset: 'matrix',
+        frontWidth: 0.6,
+        centerExtract: 0.4,
+        rearLevel: 0.3,
+        surroundPhaseInvert: true,
+        bitDepth: 16,
+        sampleRate: 48000,
+        previewSeconds: 1,
+      })
+    );
+
+    expect(stream.codec_name).toBe('pcm_s16le');
+    expect(stream.channels).toBe(8);
+    expect(stream.channel_layout).toBe('7.1');
+  });
+
   it('copies title and album tags into a FLAC render', () => {
     const tagged = join(workDir, 'tagged.flac');
     execFileSync(
@@ -352,6 +373,74 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     const tags = JSON.parse(probe).format?.tags ?? {};
     expect(String(tags.title ?? tags.TITLE)).toMatch(/Night Drive/i);
     expect(String(tags.album ?? tags.ALBUM)).toMatch(/Local Mixes/i);
+  });
+
+  it('copies attached cover art into a FLAC render', () => {
+    const cover = join(workDir, 'cover.jpg');
+    const withArt = join(workDir, 'art-src.flac');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=red:s=32x32:d=1',
+        '-frames:v',
+        '1',
+        cover,
+      ],
+      { stdio: 'pipe' }
+    );
+    execFileSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-y',
+        '-i',
+        input,
+        '-i',
+        cover,
+        '-map',
+        '0:a',
+        '-map',
+        '1:v',
+        '-c:a',
+        'flac',
+        '-c:v',
+        'mjpeg',
+        '-disposition:v',
+        'attached_pic',
+        withArt,
+      ],
+      { stdio: 'pipe' }
+    );
+
+    const output = join(workDir, 'art-out.flac');
+    execFileSync(
+      'ffmpeg',
+      buildFFmpegArgs(withArt, output, base({ previewSeconds: 1, sampleRate: 48000 }), {
+        copyCover: true,
+      }),
+      { stdio: 'pipe' }
+    );
+
+    const probe = execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=codec_type,codec_name,disposition',
+      '-of',
+      'json',
+      output,
+    ]).toString();
+    const streams = JSON.parse(probe).streams as Array<{
+      codec_type: string;
+      codec_name: string;
+      disposition?: { attached_pic?: number };
+    }>;
+    expect(streams.some((stream) => stream.codec_type === 'video')).toBe(true);
   });
 
   it('splits a 5.1 render into six mono WAV stems', () => {

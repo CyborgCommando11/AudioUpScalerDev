@@ -48,6 +48,28 @@ describe('spatial snapshots', () => {
     expect(() => parseSpatialJson('{"foo":1}')).toThrow(/spatial snapshot/);
   });
 
+  it('rejects empty or array spatial payloads', () => {
+    expect(() =>
+      parseSpatialJson(JSON.stringify({ kind: SPATIAL_JSON_KIND, spatial: {} }))
+    ).toThrow(/spatial snapshot/);
+    expect(() =>
+      parseSpatialJson(JSON.stringify({ kind: SPATIAL_JSON_KIND, spatial: [] }))
+    ).toThrow(/spatial snapshot/);
+  });
+
+  it('mirrors legacy surround level and delay onto rear and side knobs', () => {
+    const parsed = parseSpatialJson(
+      JSON.stringify({
+        kind: SPATIAL_JSON_KIND,
+        spatial: { surroundLevel: 0.4, surroundDelayMs: 20, centerLevel: 0.7 },
+      })
+    );
+    expect(parsed.rearLevel).toBe(0.4);
+    expect(parsed.sideLevel).toBe(0.4);
+    expect(parsed.rearDelayMs).toBe(20);
+    expect(parsed.sideDelayMs).toBe(10);
+  });
+
   it('lists every named desk', () => {
     expect(Object.keys(SPATIAL_SNAPSHOTS)).toEqual(['film', 'music', 'night', 'dialogue', 'club']);
   });
@@ -73,6 +95,9 @@ describe('spatial snapshots', () => {
     expect(spatialControlEnabled('rearDelayMs', 'matrix', '7.1')).toBe(false);
     expect(spatialControlEnabled('rearDelayMs', 'custom', '7.1')).toBe(true);
     expect(spatialControlEnabled('lfeCrossoverHz', 'bassDirect', '5.1')).toBe(true);
+    expect(spatialControlEnabled('lfeLevel', 'direct', '7.1')).toBe(false);
+    expect(spatialControlEnabled('centerLevel', 'direct', '7.1')).toBe(true);
+    expect(engineHint('direct')).toMatch(/Bass-managed Direct/i);
     expect(spatialControlEnabled('surroundPhaseInvert', 'itu', '7.1')).toBe(false);
     expect(engineHint('dialogue')).toMatch(/compresses FC/i);
     expect(engineHint('itu')).toMatch(/does not comb/i);

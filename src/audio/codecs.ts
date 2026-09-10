@@ -230,8 +230,16 @@ export const UPMIX_PRESET_ORDER: UpmixPresetId[] = [
   'custom',
 ];
 
+export function isCodecId(value: unknown): value is CodecId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CODECS, value);
+}
+
+export function isLayoutId(value: unknown): value is LayoutId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(LAYOUTS, value);
+}
+
 export function isUpmixPresetId(value: unknown): value is UpmixPresetId {
-  return typeof value === 'string' && value in UPMIX_PRESETS;
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(UPMIX_PRESETS, value);
 }
 
 export const PREVIEW_LENGTHS = [0, 15, 30, 60] as const;

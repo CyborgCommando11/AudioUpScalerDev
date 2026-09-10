@@ -160,7 +160,7 @@ function branchedGraph(layout: LayoutId, options: ProcessingOptions): string {
   if (loudnorm) head.push(loudnorm);
 
   const front = chain([
-    frontPanFilter(frontSpatial),
+    style.copyFrontsToSurrounds ? 'pan=stereo|c0=c0|c1=c1' : frontPanFilter(frontSpatial),
     frontHpf > 0 ? `highpass=f=${frontHpf}` : null,
     style.haasMs > 0 ? `adelay=0|${Math.round(style.haasMs)}` : null,
   ]);

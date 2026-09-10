@@ -22,6 +22,7 @@ describe('channel stems', () => {
     expect(args).toContain('-map [FL]');
     expect(args).toContain('-map [BR]');
     expect(args).toContain('pcm_s24le');
+    expect(args).not.toContain('-ar');
     expect(args).not.toContain('blob');
   });
 
@@ -29,5 +30,6 @@ describe('channel stems', () => {
     const args = buildSingleStemArgs('in.flac', 'stem_2_FC.wav', 2).join(' ');
     expect(args).toContain('pan=mono|c0=c2');
     expect(args).toContain('stem_2_FC.wav');
+    expect(args).not.toContain('-ar');
   });
 });

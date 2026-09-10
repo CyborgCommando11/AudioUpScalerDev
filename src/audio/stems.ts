@@ -42,7 +42,7 @@ export function buildStemArgs(inputName: string, layout: LayoutId, stems: StemSp
   ];
 
   for (const stem of stems) {
-    args.push('-map', `[${stem.channel}]`, '-c:a', 'pcm_s24le', '-ar', '48000', stem.outputName);
+    args.push('-map', `[${stem.channel}]`, '-c:a', 'pcm_s24le', stem.outputName);
   }
 
   return args;
@@ -63,8 +63,6 @@ export function buildSingleStemArgs(
     `pan=mono|c0=c${channelIndex}`,
     '-c:a',
     'pcm_s24le',
-    '-ar',
-    '48000',
     '-ac',
     '1',
     outputName,
