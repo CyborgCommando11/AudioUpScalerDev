@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
+import { resetCloudConnectionForTests } from '../lib/cloud/connection';
 
 // jsdom implements neither canvas, object URLs nor media playback, all of
 // which the waveform, preview player and job cards rely on. Returning a null
@@ -43,4 +44,5 @@ window.HTMLMediaElement.prototype.pause = () => undefined;
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  resetCloudConnectionForTests();
 });

@@ -12,7 +12,7 @@ import {
   upsertGrant,
 } from './entitlements';
 import { entitlementKey } from './identity';
-import { supabase as defaultSupabase } from '../supabase';
+import { getSupabase } from '../supabase';
 
 const CAN_EXPORT_TIMEOUT_MS = 4000;
 
@@ -59,7 +59,7 @@ function storageOf(): Storage | null {
  */
 export class EntitlementClient {
   private readonly storage: Storage | null;
-  private readonly supabase: SupabaseClient | null;
+  private supabase: SupabaseClient | null;
   private readonly isOnline: () => boolean;
   private readonly now: () => number;
   private readonly devUnlockEnabled: boolean;
@@ -69,7 +69,7 @@ export class EntitlementClient {
 
   constructor(options: EntitlementClientOptions = {}) {
     this.storage = options.storage ?? storageOf();
-    this.supabase = options.supabase === undefined ? defaultSupabase : options.supabase;
+    this.supabase = options.supabase === undefined ? getSupabase() : options.supabase;
     this.isOnline = options.isOnline ?? onlineNow;
     this.now = options.now ?? Date.now;
     this.devUnlockEnabled = options.devUnlockEnabled ?? isPaymentsDevUnlock();
@@ -87,6 +87,10 @@ export class EntitlementClient {
 
   get currentUserId(): string | null {
     return this.userId;
+  }
+
+  setSupabase(client: SupabaseClient | null): void {
+    this.supabase = client;
   }
 
   isEntitled(queueUseId: string, fileIdentity: string): boolean {
