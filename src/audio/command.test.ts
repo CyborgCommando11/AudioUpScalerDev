@@ -27,13 +27,20 @@ describe('buildFilterGraph', () => {
     expect(graph.value).toContain('join=inputs=5:channel_layout=7.1');
   });
 
-  it('halves the delay on the side pair so it sits in front of the rears', () => {
+  it('uses independent rear and side delays instead of hardcoding half', () => {
     const graph = buildFilterGraph(
       base({ preset: 'cinematic', rearDelayMs: 20, sideDelayMs: 10, surroundDelayMs: 20 })
     );
 
     expect(graph.value).toContain('adelay=20|20:all=1[back]');
     expect(graph.value).toContain('adelay=10|10:all=1[side]');
+  });
+
+  it('defaults to 18 ms rear and 9 ms side delay', () => {
+    const graph = buildFilterGraph(base({ preset: 'cinematic' }));
+
+    expect(graph.value).toContain('adelay=18|18:all=1[back]');
+    expect(graph.value).toContain('adelay=9|9:all=1[side]');
   });
 
   it('drops the side branch for a 5.1 target', () => {
@@ -49,7 +56,28 @@ describe('buildFilterGraph', () => {
     expect(graph.kind).toBe('af');
     expect(graph.value).toContain('pan=7.1|');
     expect(graph.value).toContain('BL=0.6*c0-0.6*c1');
-    expect(graph.value).toContain('SR=0.6*c1-0.6*c0');
+    expect(graph.value).toContain('SR=-0.6*c0+0.6*c1');
+  });
+
+  it('lets the matrix pan use independent side level, extract and polarity', () => {
+    const graph = buildFilterGraph(
+      base({
+        preset: 'matrix',
+        layout: '7.1',
+        rearLevel: 0.4,
+        sideLevel: 0.8,
+        centerExtract: 1,
+        frontWidth: 1,
+        surroundPhaseInvert: true,
+      })
+    );
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toContain('FL=0.5*c0-0.5*c1');
+    expect(graph.value).toContain('BL=-0.4*c0+0.4*c1');
+    expect(graph.value).toContain('SL=-0.8*c0+0.8*c1');
+    expect(graph.value).not.toContain('aecho=');
+    expect(graph.value).not.toContain('adelay=');
   });
 
   it('duplicates the front pair for the direct preset and leaves the LFE silent', () => {
@@ -90,8 +118,8 @@ describe('buildFilterGraph', () => {
       })
     );
 
-    expect(graph.value).toContain('c0=-1*c0+1*c1');
-    expect(graph.value).toContain('aecho=0.8:0.88:50:0.4');
+    expect(graph.value).toContain('c0=-c0+c1');
+    expect(graph.value).toContain('aecho=1:0.88:50:0.4');
     expect(graph.value).toContain('highpass=f=180');
     expect(graph.value).toContain('lowpass=f=8000');
     expect(graph.value).toContain('highpass=f=90');

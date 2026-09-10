@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_OPTIONS } from './codecs';
 import {
+  allSpatialResetPatch,
+  clampSpatialPatch,
+  engineSpatialResetPatch,
   exportSpatialJson,
+  formatSum,
+  frontGains,
   matchingSnapshotId,
   parseSpatialJson,
   pickSpatial,
@@ -41,5 +46,36 @@ describe('spatial snapshots', () => {
 
   it('lists every named desk', () => {
     expect(Object.keys(SPATIAL_SNAPSHOTS)).toEqual(['film', 'music', 'night', 'dialogue', 'club']);
+  });
+
+  it('clamps imported spatial values', () => {
+    expect(clampSpatialPatch({ rearLevel: 9, surroundEchoMix: -1 }).rearLevel).toBe(1.5);
+    expect(clampSpatialPatch({ surroundEchoMix: -1 }).surroundEchoMix).toBe(0);
+  });
+
+  it('resets only the knobs an engine actually reads', () => {
+    const matrix = engineSpatialResetPatch('matrix');
+    expect(matrix.centerLevel).toBe(0.7);
+    expect(matrix.rearDelayMs).toBeUndefined();
+    expect(allSpatialResetPatch().rearDelayMs).toBe(18);
+    expect(allSpatialResetPatch().spatialSnapshotId).toBe('film');
+  });
+});
+
+describe('shared pan coefficients', () => {
+  it('leaves the fronts untouched at the default width and extract', () => {
+    expect(frontGains({ frontWidth: 1, centerExtract: 0 })).toEqual({
+      fl: { c0: 1, c1: 0 },
+      fr: { c0: 0, c1: 1 },
+    });
+  });
+
+  it('formats inverted gains without a double minus', () => {
+    expect(
+      formatSum([
+        [-0.6, 'c0'],
+        [0.6, 'c1'],
+      ])
+    ).toBe('-0.6*c0+0.6*c1');
   });
 });

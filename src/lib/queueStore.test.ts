@@ -62,6 +62,26 @@ describe('jobFromQueueRecord', () => {
     expect(job.status).toBe('queued');
     expect(job.message).toBe('Waiting in queue');
   });
+
+  it('fills missing spatial fields from the current defaults', () => {
+    const data = new ArrayBuffer(1);
+    const job = jobFromQueueRecord({
+      id: 'q3',
+      name: 'old.wav',
+      mimeType: 'audio/wav',
+      bytes: 1,
+      createdAt: 1,
+      status: 'queued',
+      message: 'Waiting in queue',
+      options: { codec: 'wav', layout: '5.1' } as ProcessingOptions,
+      data,
+    });
+
+    expect(job.options.codec).toBe('wav');
+    expect(job.options.rearDelayMs).toBe(DEFAULT_OPTIONS.rearDelayMs);
+    expect(job.options.sideDelayMs).toBe(DEFAULT_OPTIONS.sideDelayMs);
+    expect(job.options.surroundEchoMix).toBe(DEFAULT_OPTIONS.surroundEchoMix);
+  });
 });
 
 describe('QueueStore', () => {
