@@ -11,6 +11,39 @@ export const WAVEFORM_SKIP_BYTES = 80 * 1024 * 1024;
 export const LARGE_FILE_NOTICE =
   'Waveform skipped — this file is too large to decode safely in the tab. It is still queued and will process normally.';
 
+/** Conservative ceiling for a post-render Web Audio decode on mobile browsers. */
+export const OUTPUT_DECODE_BUDGET_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Web Audio must hold planar Float32 PCM plus decoder/output bookkeeping.
+ * The 25% allowance is deliberately explicit; encoded file size is irrelevant.
+ */
+export const OUTPUT_DECODE_OVERHEAD_FACTOR = 1.25;
+
+export const LARGE_RENDER_METER_NOTICE =
+  'Channel meter skipped for this large render to protect browser memory. The complete file is still available.';
+
+export function predictedDecodedBytes(
+  durationSeconds: number,
+  sampleRate: number,
+  channels: number
+): number {
+  if (durationSeconds <= 0 || sampleRate <= 0 || channels <= 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const float32PcmBytes = durationSeconds * sampleRate * channels * Float32Array.BYTES_PER_ELEMENT;
+  return Math.ceil(float32PcmBytes * OUTPUT_DECODE_OVERHEAD_FACTOR);
+}
+
+export function canFullDecodeOutput(
+  durationSeconds: number,
+  sampleRate: number,
+  channels: number,
+  budgetBytes = OUTPUT_DECODE_BUDGET_BYTES
+): boolean {
+  return predictedDecodedBytes(durationSeconds, sampleRate, channels) <= budgetBytes;
+}
+
 export function toDbfs(amplitude: number): number {
   if (amplitude <= 0) return SILENCE_DB;
   return Math.max(SILENCE_DB, 20 * Math.log10(amplitude));

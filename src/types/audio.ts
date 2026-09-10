@@ -116,6 +116,8 @@ export interface AudioAnalysis {
 
 export interface JobResult {
   blob: Blob;
+  /** Exact FFmpeg output buffer, reused for IndexedDB without re-reading the Blob. */
+  data?: ArrayBuffer;
   filename: string;
   url: string;
   peaks: number[];

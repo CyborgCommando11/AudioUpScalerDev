@@ -1,7 +1,6 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
 import { LayoutId, ProcessingOptions } from '../types/audio';
-import { agentLog, agentMemory } from '../lib/agentDebug';
 import { buildOutputFilename, CODECS } from './codecs';
 import { SourceProbe } from './analyze';
 import {
@@ -384,29 +383,12 @@ class AudioEngine {
       if (this.cancelled) throw new CancelledError();
       if (code !== 0) throw new EncodeError(this.describeFailure(code));
 
-      // #region agent log
-      agentLog({
-        hypothesisId: 'A,B',
-        location: 'src/audio/engine.ts:386',
-        message: 'FFmpeg exec returned successfully',
-        data: { code, outputName, ...agentMemory() },
-      });
-      // #endregion
+      onProgress?.(100);
       const data = await ffmpeg.readFile(outputName);
       if (typeof data === 'string') throw new Error('FFmpeg returned text instead of audio data');
-      // #region agent log
-      agentLog({
-        hypothesisId: 'B',
-        location: 'src/audio/engine.ts:397',
-        message: 'FFmpeg output read completed',
-        data: { outputBytes: data.byteLength, ...agentMemory() },
-      });
-      // #endregion
 
       await ffmpeg.deleteFile(inputName).catch(() => undefined);
       await ffmpeg.deleteFile(outputName).catch(() => undefined);
-
-      onProgress?.(100);
 
       return {
         data,

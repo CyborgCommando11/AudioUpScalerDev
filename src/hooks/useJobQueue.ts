@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Job, JobResult, ProcessingOptions, SourceStreamInfo } from '../types/audio';
-import { analyseAudio, inspectSource, placeholderAnalysis } from '../audio/analyze';
-import { renderedSeconds } from '../audio/codecs';
+import {
+  analyseAudio,
+  canFullDecodeOutput,
+  inspectSource,
+  LARGE_RENDER_METER_NOTICE,
+  placeholderAnalysis,
+} from '../audio/analyze';
+import { LAYOUTS, renderedSeconds } from '../audio/codecs';
 import {
   codecSupportsCover,
   parseAttachedPic,
@@ -9,7 +15,6 @@ import {
   parseSourceStream,
 } from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
-import { agentLog, agentMemory } from '../lib/agentDebug';
 import { effectiveJobOptions } from '../lib/settings';
 import { isPaymentsEnabled } from '../lib/payments/config';
 import { encodeOptionsForJob } from '../lib/payments/gates';
@@ -30,7 +35,7 @@ import {
 
 export interface UseJobQueueOptions {
   options: ProcessingOptions;
-  onCompleted?: (job: Job, result: JobResult) => void;
+  onCompleted?: (job: Job, result: JobResult) => void | Promise<void>;
   store?: QueueStore;
   isEntitled?: (job: Job) => boolean;
   paymentsEnabled?: boolean;
@@ -53,6 +58,21 @@ function createJob(file: File, options: ProcessingOptions): Job {
 function joinNotices(...parts: Array<string | undefined>): string | undefined {
   const present = parts.filter((part): part is string => Boolean(part));
   return present.length > 0 ? present.join(' ') : undefined;
+}
+
+export const COMPLETION_PERSIST_FAILED_NOTICE =
+  'Render is complete and downloadable, but browser history could not save it.';
+
+/** Reuse an exact backing buffer; copy only pooled/subarray views. */
+export function exactArrayBuffer(data: Uint8Array): ArrayBuffer {
+  if (
+    data.buffer instanceof ArrayBuffer &&
+    data.byteOffset === 0 &&
+    data.byteLength === data.buffer.byteLength
+  ) {
+    return data.buffer;
+  }
+  return data.slice().buffer;
 }
 
 export function useJobQueue({
@@ -342,12 +362,13 @@ export function useJobQueue({
         copyCover:
           (sourceInfo?.hasCover ?? job.source?.hasCover) !== false &&
           codecSupportsCover(jobOptions.codec),
-        onProgress: (progress) =>
+        onProgress: (progress) => {
           patchJob(job.id, {
             status: 'processing',
             progress,
-            message: 'Rendering channels',
-          }),
+            message: progress >= 100 ? 'Finalizing output' : 'Rendering channels',
+          });
+        },
         onLog: (line) => {
           if (!sourceInfo) {
             const parsed = parseSourceStream(line);
@@ -376,50 +397,22 @@ export function useJobQueue({
         },
       });
 
-      const blob = new Blob([result.data], { type: result.mimeType });
-      // #region agent log
-      agentLog({
-        hypothesisId: 'A,B',
-        location: 'src/hooks/useJobQueue.ts:380',
-        message: 'Output Blob built; full analysis starting',
-        data: {
-          outputBytes: blob.size,
-          durationSeconds,
-          channels: jobOptions.layout,
-          sampleRate: jobOptions.sampleRate,
-          ...agentMemory(),
-        },
-      });
-      // #endregion
-      const outputAnalysis = await analyseAudio(blob, 240, {
-        maxBytes: blob.size,
-      });
-      // #region agent log
-      agentLog({
-        hypothesisId: 'A',
-        location: 'src/hooks/useJobQueue.ts:397',
-        message: 'Full output analysis completed',
-        data: {
-          analysisPresent: Boolean(outputAnalysis),
-          analyzedChannels: outputAnalysis?.channels ?? null,
-          peakCount: outputAnalysis?.channelPeaks.length ?? 0,
-          ...agentMemory(),
-        },
-      });
-      // #endregion
-
+      const outputBuffer = exactArrayBuffer(result.data);
+      const blob = new Blob([outputBuffer], { type: result.mimeType });
+      const outputDuration = renderedSeconds(jobOptions, durationSeconds);
+      const fullDecodeSafe = canFullDecodeOutput(
+        outputDuration,
+        jobOptions.sampleRate,
+        LAYOUTS[jobOptions.layout].channels
+      );
+      const outputAnalysis = fullDecodeSafe
+        ? await analyseAudio(blob, 240, { maxBytes: blob.size })
+        : null;
       const resultUrl = URL.createObjectURL(blob);
-      // #region agent log
-      agentLog({
-        hypothesisId: 'D',
-        location: 'src/hooks/useJobQueue.ts:411',
-        message: 'Output object URL created',
-        data: { outputBytes: blob.size, ...agentMemory() },
-      });
-      // #endregion
 
       const jobResult: JobResult = {
         blob,
+        data: outputBuffer,
         filename: result.filename,
         url: resultUrl,
         peaks: outputAnalysis?.peaks ?? [],
@@ -436,23 +429,35 @@ export function useJobQueue({
           ? 'Complete (advanced graph unsupported, matrix used)'
           : 'Complete',
         result: jobResult,
+        notice: joinNotices(
+          jobsRef.current.find((entry) => entry.id === job.id)?.notice,
+          fullDecodeSafe ? undefined : LARGE_RENDER_METER_NOTICE
+        ),
       });
-      // #region agent log
-      agentLog({
-        hypothesisId: 'C,D,E',
-        location: 'src/hooks/useJobQueue.ts:439',
-        message: 'Complete state patch queued',
-        data: { hasCompletionCallback: Boolean(completedRef.current), ...agentMemory() },
-      });
-      // #endregion
 
       jobEpochRef.current.set(job.id, (jobEpochRef.current.get(job.id) ?? 0) + 1);
-      await storeRef.current.remove(job.id);
+      void storeRef.current.remove(job.id).catch(() => {
+        patchJob(job.id, {
+          notice: joinNotices(
+            jobsRef.current.find((entry) => entry.id === job.id)?.notice,
+            COMPLETION_PERSIST_FAILED_NOTICE
+          ),
+        });
+      });
 
-      completedRef.current?.(
-        { ...job, options: jobOptions, analysis: analysisForHistory },
-        jobResult
-      );
+      const completed = completedRef.current;
+      if (completed) {
+        void Promise.resolve(
+          completed({ ...job, options: jobOptions, analysis: analysisForHistory }, jobResult)
+        ).catch(() => {
+          patchJob(job.id, {
+            notice: joinNotices(
+              jobsRef.current.find((entry) => entry.id === job.id)?.notice,
+              COMPLETION_PERSIST_FAILED_NOTICE
+            ),
+          });
+        });
+      }
     },
     [patchJob, persistMeta]
   );

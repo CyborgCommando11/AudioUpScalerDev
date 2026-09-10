@@ -312,6 +312,31 @@ describe('JobCard', () => {
     expect(screen.getByText('Rendering channels')).toBeInTheDocument();
   });
 
+  it('shows Finalizing output instead of a frozen render label at 100%', () => {
+    renderCard(makeJob({ status: 'processing', progress: 100, message: 'Finalizing output' }));
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByText('Finalizing output')).toBeInTheDocument();
+    expect(screen.queryByText('Rendering channels')).not.toBeInTheDocument();
+  });
+
+  it('explains when a completed large render has no channel meter', () => {
+    renderCard(
+      completedJob({
+        notice:
+          'Channel meter skipped for this large render to protect browser memory. The complete file is still available.',
+        result: {
+          ...completedJob().result!,
+          channelPeaks: [],
+        },
+      })
+    );
+
+    expect(screen.getByText(/Channel meter skipped for this large render/)).toBeInTheDocument();
+    expect(screen.queryByText('Channel peaks')).not.toBeInTheDocument();
+    expect(screen.getByTestId('download-ready')).toBeInTheDocument();
+  });
+
   it('shows a large-file notice while the job stays queued', () => {
     renderCard(
       makeJob({

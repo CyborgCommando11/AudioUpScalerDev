@@ -34,7 +34,6 @@ import {
 } from './audio/codecs';
 import { formatDuration } from './audio/format';
 import { createHistoryStore, HistoryMode } from './lib/history';
-import { agentLog, agentMemory } from './lib/agentDebug';
 import { RenderStore } from './lib/renderStore';
 import {
   applySettingsPatch,
@@ -124,14 +123,6 @@ function App() {
 
   const recordHistory = useCallback(
     async (job: Job, result: JobResult) => {
-      // #region agent log
-      agentLog({
-        hypothesisId: 'C,E',
-        location: 'src/App.tsx:126',
-        message: 'Completion persistence started',
-        data: { outputBytes: result.blob.size, historyMode: historyStore.mode, ...agentMemory() },
-      });
-      // #endregion
       const entry = await historyStore.add({
         original_filename: job.name,
         output_filename: result.filename,
@@ -150,17 +141,15 @@ function App() {
         entitled: jobIsEntitled(job, entitlements.isEntitled, paymentsEnabled),
       });
 
-      await renderStore.put({ id: entry.id, filename: result.filename, blob: result.blob });
+      const stored = await renderStore.put({
+        id: entry.id,
+        filename: result.filename,
+        blob: result.blob,
+        data: result.data,
+      });
+      if (!stored) throw new Error('Browser storage did not retain the rendered audio');
 
       await refreshHistory();
-      // #region agent log
-      agentLog({
-        hypothesisId: 'C,E',
-        location: 'src/App.tsx:157',
-        message: 'Completion persistence finished',
-        data: { entryId: entry.id, ...agentMemory() },
-      });
-      // #endregion
     },
     [historyStore, refreshHistory, renderStore, entitlements.isEntitled, paymentsEnabled]
   );

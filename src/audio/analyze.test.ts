@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   analyseAudio,
+  canFullDecodeOutput,
   computeChannelPeaks,
   computePeaks,
   computeRms,
   inspectSource,
   LARGE_FILE_NOTICE,
+  OUTPUT_DECODE_BUDGET_BYTES,
+  OUTPUT_DECODE_OVERHEAD_FACTOR,
   parseContainerDuration,
   parseFlacDuration,
   parseWavDuration,
   planAnalysis,
+  predictedDecodedBytes,
   prefixBlob,
   resetSharedAudioContext,
   scalePeaks,
@@ -240,6 +244,24 @@ describe('analysis plan', () => {
     const source = new Blob([new Uint8Array(WAVEFORM_PREFIX_BYTES + 512)]);
     expect(prefixBlob(source).size).toBe(WAVEFORM_PREFIX_BYTES);
     expect(prefixBlob(new Blob(['abc']), 16).size).toBe(3);
+  });
+});
+
+describe('post-render decode budget', () => {
+  it('predicts planar Float32 PCM plus explicit decoder overhead', () => {
+    const rawBytes = 60 * 96_000 * 8 * Float32Array.BYTES_PER_ELEMENT;
+
+    expect(predictedDecodedBytes(60, 96_000, 8)).toBe(
+      rawBytes * OUTPUT_DECODE_OVERHEAD_FACTOR
+    );
+    expect(rawBytes / 1024 / 1024).toBeCloseTo(175.78, 2);
+  });
+
+  it('full-decodes only outputs within the 64 MiB mobile-safe budget', () => {
+    expect(OUTPUT_DECODE_BUDGET_BYTES).toBe(64 * 1024 * 1024);
+    expect(canFullDecodeOutput(15, 96_000, 8)).toBe(true);
+    expect(canFullDecodeOutput(60, 96_000, 8)).toBe(false);
+    expect(canFullDecodeOutput(0, 96_000, 8)).toBe(false);
   });
 });
 

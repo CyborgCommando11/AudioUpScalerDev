@@ -14,6 +14,8 @@ export interface RenderInput {
   id: string;
   filename: string;
   blob: Blob;
+  /** Exact output buffer when already available, avoiding a Blob-to-buffer copy. */
+  data?: ArrayBuffer;
   createdAt?: number;
 }
 
@@ -114,14 +116,20 @@ export class RenderStore {
     }
   }
 
-  async put({ id, filename, blob, createdAt = Date.now() }: RenderInput): Promise<boolean> {
+  async put({
+    id,
+    filename,
+    blob,
+    data,
+    createdAt = Date.now(),
+  }: RenderInput): Promise<boolean> {
     const row: RenderRow = {
       id,
       filename,
       mimeType: blob.type,
       bytes: blob.size,
       createdAt,
-      data: await blob.arrayBuffer(),
+      data: data ?? (await blob.arrayBuffer()),
     };
 
     const stored = await this.transact('readwrite', async (store) => {
