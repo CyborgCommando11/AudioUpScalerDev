@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Job, JobResult, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { analyseAudio, inspectSource, placeholderAnalysis } from '../audio/analyze';
 import { renderedSeconds } from '../audio/codecs';
-import { parseDurationFromLog, parseSourceStream } from '../audio/command';
+import { parseAttachedPic, parseDurationFromLog, parseSourceStream } from '../audio/command';
 import { audioEngine, CancelledError } from '../audio/engine';
+import { effectiveJobOptions } from '../lib/settings';
 import {
   canPersistSource,
   QUEUE_SKIP_PERSIST_NOTICE,
@@ -66,6 +67,7 @@ export function useJobQueue({
       analysis: patch.analysis,
       source: patch.source,
       options: patch.options,
+      optionsOverride: patch.optionsOverride,
     });
   }, []);
 
@@ -92,12 +94,14 @@ export function useJobQueue({
     async (job: Job) => {
       const persistable = canPersistSource(job.size);
       if (persistable) {
+        const latest = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
         await storeRef.current.put({
           id: job.id,
           file: job.file,
-          status: job.status,
-          message: job.message,
-          options: job.options,
+          status: latest.status,
+          message: latest.message,
+          options: latest.options,
+          optionsOverride: latest.optionsOverride,
         });
       }
 
@@ -146,9 +150,23 @@ export function useJobQueue({
     });
   }, []);
 
+  const setJobOverride = useCallback(
+    (id: string, override: Partial<ProcessingOptions> | undefined) => {
+      const optionsOverride =
+        override && Object.keys(override).length > 0 ? override : null;
+      patchJob(id, { optionsOverride });
+      void persistMeta(id, { optionsOverride });
+    },
+    [patchJob, persistMeta]
+  );
+
   const runJob = useCallback(
     async (job: Job) => {
-      const jobOptions = optionsRef.current;
+      const latestBefore = jobsRef.current.find((entry) => entry.id === job.id) ?? job;
+      const jobOptions = effectiveJobOptions(
+        optionsRef.current,
+        latestBefore.optionsOverride
+      );
 
       patchJob(job.id, {
         status: 'analyzing',
@@ -157,7 +175,11 @@ export function useJobQueue({
         options: jobOptions,
         error: undefined,
       });
-      await persistMeta(job.id, { status: 'analyzing', message: 'Inspecting source audio', options: jobOptions });
+      await persistMeta(job.id, {
+        status: 'analyzing',
+        message: 'Inspecting source audio',
+        options: jobOptions,
+      });
 
       const analysis = job.analysis;
       if (!analysis) {
@@ -178,6 +200,7 @@ export function useJobQueue({
       const result = await audioEngine.run(job.file, jobOptions, {
         durationSeconds:
           durationSeconds > 0 ? renderedSeconds(jobOptions, durationSeconds) : undefined,
+        copyCover: Boolean(sourceInfo?.hasCover ?? job.source?.hasCover),
         onProgress: (progress) =>
           patchJob(job.id, {
             status: 'processing',
@@ -191,6 +214,10 @@ export function useJobQueue({
               sourceInfo = parsed;
               patchJob(job.id, { source: parsed });
             }
+          }
+          if (sourceInfo && parseAttachedPic(line) && !sourceInfo.hasCover) {
+            sourceInfo = { ...sourceInfo, hasCover: true };
+            patchJob(job.id, { source: sourceInfo });
           }
           if (durationSeconds <= 0) {
             const parsedDuration = parseDurationFromLog(line);
@@ -319,10 +346,10 @@ export function useJobQueue({
     0
   );
   /** Audio the current settings would actually encode, honouring the preview limit. */
-  const plannedDurationSeconds = jobs.reduce(
-    (total, job) => total + renderedSeconds(options, job.analysis?.durationSeconds ?? 0),
-    0
-  );
+  const plannedDurationSeconds = jobs.reduce((total, job) => {
+    const jobOptions = effectiveJobOptions(options, job.optionsOverride);
+    return total + renderedSeconds(jobOptions, job.analysis?.durationSeconds ?? 0);
+  }, 0);
 
   return {
     jobs,
@@ -336,5 +363,6 @@ export function useJobQueue({
     processQueue,
     cancel,
     retry,
+    setJobOverride,
   };
 }

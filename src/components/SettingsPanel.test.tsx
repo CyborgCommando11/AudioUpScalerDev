@@ -184,4 +184,40 @@ describe('SettingsPanel', () => {
     renderPanel({}, { totalDurationSeconds: 120 });
     expect(screen.getByText('Estimated output')).toBeInTheDocument();
   });
+
+  it('saves and applies a named recipe as a patch', async () => {
+    const user = userEvent.setup();
+    const onSavePreset = vi.fn();
+    const onApplyPreset = vi.fn();
+    const onCopyShareUrl = vi.fn();
+    const preset = {
+      id: 'p1',
+      name: 'Night mix',
+      createdAt: 1,
+      updatedAt: 1,
+      options: { ...DEFAULT_OPTIONS, preset: 'dialogue' as const },
+    };
+
+    render(
+      <SettingsPanel
+        options={{ ...DEFAULT_OPTIONS }}
+        onChange={vi.fn()}
+        presets={[preset]}
+        onSavePreset={onSavePreset}
+        onApplyPreset={onApplyPreset}
+        onCopyShareUrl={onCopyShareUrl}
+      />
+    );
+
+    expect(screen.getByText('Recipes')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Recipe name'), 'Club');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSavePreset).toHaveBeenCalledWith('Club');
+
+    await user.click(screen.getByRole('button', { name: 'Night mix' }));
+    expect(onApplyPreset).toHaveBeenCalledWith(preset);
+
+    await user.click(screen.getByRole('button', { name: 'Copy share URL' }));
+    expect(onCopyShareUrl).toHaveBeenCalledTimes(1);
+  });
 });

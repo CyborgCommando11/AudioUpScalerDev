@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   ChevronDown,
   Download,
   Gauge,
   Info,
   Layers,
+  Link2,
   Settings2,
   Sparkles,
+  Trash2,
   Upload,
   Wand2,
 } from 'lucide-react';
@@ -39,6 +42,7 @@ import {
   validateOptions,
 } from '../audio/codecs';
 import { formatBitrate, formatBytes } from '../audio/format';
+import { UserPreset } from '../lib/presets';
 
 interface SettingsPanelProps {
   options: ProcessingOptions;
@@ -47,6 +51,12 @@ interface SettingsPanelProps {
   disabled?: boolean;
   availableEncoders?: string[] | null;
   totalDurationSeconds?: number;
+  presets?: UserPreset[];
+  onSavePreset?: (name: string) => void;
+  onApplyPreset?: (preset: UserPreset) => void;
+  onDeletePreset?: (id: string) => void;
+  onCopyShareUrl?: () => void;
+  shareStatus?: string | null;
 }
 
 interface SliderProps {
@@ -141,9 +151,16 @@ export function SettingsPanel({
   disabled = false,
   availableEncoders,
   totalDurationSeconds = 0,
+  presets = [],
+  onSavePreset,
+  onApplyPreset,
+  onDeletePreset,
+  onCopyShareUrl,
+  shareStatus,
 }: SettingsPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [presetName, setPresetName] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
 
   const codec = CODECS[options.codec];
@@ -163,6 +180,96 @@ export function SettingsPanel({
 
   return (
     <div className="space-y-7">
+      {(onSavePreset || onCopyShareUrl) && (
+        <section>
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Bookmark className="h-4 w-4 text-cyan-300" />
+            Recipes
+          </h3>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
+            A recipe stores the engine, spatial desk and codec as one patch. Share URLs carry
+            settings only — never audio.
+          </p>
+          {onSavePreset && (
+            <div className="mb-3 flex gap-2">
+              <input
+                type="text"
+                value={presetName}
+                disabled={disabled}
+                maxLength={48}
+                placeholder="Name this mix…"
+                aria-label="Recipe name"
+                className="select-input flex-1"
+                onChange={(event) => setPresetName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return;
+                  event.preventDefault();
+                  const name = presetName.trim();
+                  if (!name) return;
+                  onSavePreset(name);
+                  setPresetName('');
+                }}
+              />
+              <button
+                type="button"
+                disabled={disabled || !presetName.trim()}
+                onClick={() => {
+                  const name = presetName.trim();
+                  if (!name) return;
+                  onSavePreset(name);
+                  setPresetName('');
+                }}
+                className="rounded-xl border border-white/15 px-3 py-2 text-xs font-medium text-slate-200 hover:border-white/30 disabled:opacity-40"
+              >
+                Save
+              </button>
+            </div>
+          )}
+          {presets.length > 0 && (
+            <ul className="mb-3 space-y-1.5">
+              {presets.map((preset) => (
+                <li
+                  key={preset.id}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onApplyPreset?.(preset)}
+                    className="min-w-0 flex-1 truncate text-left text-xs font-medium text-slate-200 hover:text-cyan-200 disabled:opacity-50"
+                  >
+                    {preset.name}
+                  </button>
+                  {onDeletePreset && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-label={`Delete recipe ${preset.name}`}
+                      onClick={() => onDeletePreset(preset.id)}
+                      className="rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-rose-300 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onCopyShareUrl && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onCopyShareUrl}
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-40"
+            >
+              <Link2 className="h-3 w-3" />
+              Copy share URL
+            </button>
+          )}
+          {shareStatus && <p className="mt-2 text-[11px] text-cyan-300">{shareStatus}</p>}
+        </section>
+      )}
+
       <section>
         <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
           <Layers className="h-4 w-4 text-cyan-300" />

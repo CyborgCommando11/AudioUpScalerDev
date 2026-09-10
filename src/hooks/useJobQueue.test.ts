@@ -60,4 +60,22 @@ describe('useJobQueue', () => {
     expect(result.current.jobs[0]?.file.type).toBe('audio/flac');
     expect(await result.current.jobs[0]?.file.arrayBuffer()).toEqual(await file.arrayBuffer());
   });
+
+  it('stores a per-job override on a queued file', () => {
+    const store = new QueueStore(new IDBFactory());
+    const { result } = renderHook(() =>
+      useJobQueue({ options: { ...DEFAULT_OPTIONS, preset: 'cinematic' }, store })
+    );
+
+    act(() => {
+      result.current.addFiles([new File(['sound'], 'picked.wav', { type: 'audio/wav' })]);
+    });
+
+    const id = result.current.jobs[0]?.id as string;
+    act(() => {
+      result.current.setJobOverride(id, { preset: 'dialogue' });
+    });
+
+    expect(result.current.jobs[0]?.optionsOverride).toEqual({ preset: 'dialogue' });
+  });
 });

@@ -40,4 +40,21 @@ describe('ComparePlayer', () => {
     expect(screen.getByRole('button', { name: 'Processed' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Music' })).not.toBeInTheDocument();
   });
+
+  it('offers headphone and speaker folds for a surround render', () => {
+    render(
+      <ComparePlayer
+        originalUrl="blob:orig"
+        processedUrl="blob:a"
+        originalPeaks={[]}
+        processedPeaks={[]}
+        layout="5.1"
+      />
+    );
+
+    expect(screen.getByRole('group', { name: 'Preview fold' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Headphones/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Speakers/ })).toBeInTheDocument();
+    expect(screen.getByText(/HRTF|ITU-R BS\.775|stereo output/i)).toBeInTheDocument();
+  });
 });
