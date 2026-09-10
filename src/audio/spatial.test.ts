@@ -76,6 +76,6 @@ describe('shared pan coefficients', () => {
         [-0.6, 'c0'],
         [0.6, 'c1'],
       ])
-    ).toBe('-0.6*c0+0.6*c1');
+    ).toBe('0.6*c1-0.6*c0');
   });
 });

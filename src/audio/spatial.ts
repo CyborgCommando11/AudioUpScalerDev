@@ -48,23 +48,29 @@ export function coef(value: number): string {
 
 /**
  * Joins weighted channel terms so inverted gains do not emit `--`.
+ * A positive term is emitted first: FFmpeg `pan` rejects `c1=-c0+c1`.
  * `[[0.6, 'c0'], [-0.6, 'c1']]` → `0.6*c0-0.6*c1`.
  */
 export function formatSum(terms: Array<readonly [number, string]>): string {
+  const usable = terms.filter(([gain]) => Math.abs(gain) >= 0.00005);
+  if (usable.length === 0) return '0';
+
+  const pivot = usable.find(([gain]) => gain > 0) ?? usable[0];
+  const ordered = [pivot, ...usable.filter((term) => term !== pivot)];
   const parts: string[] = [];
 
-  for (const [gain, name] of terms) {
-    if (Math.abs(gain) < 0.00005) continue;
+  for (const [gain, name] of ordered) {
     const mag = Math.abs(gain);
     const body = Math.abs(mag - 1) < 0.00005 ? name : `${coef(mag)}*${name}`;
     if (parts.length === 0) {
-      parts.push(gain < 0 ? `-${body}` : body);
+      // Leading minus is only safe as `-1*c0`, never `-c0`.
+      parts.push(gain < 0 ? `-${Math.abs(mag - 1) < 0.00005 ? `1*${name}` : body}` : body);
     } else {
       parts.push(gain < 0 ? `-${body}` : `+${body}`);
     }
   }
 
-  return parts.length > 0 ? parts.join('') : '0';
+  return parts.join('');
 }
 
 export interface StereoGains {

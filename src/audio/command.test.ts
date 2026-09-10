@@ -56,7 +56,7 @@ describe('buildFilterGraph', () => {
     expect(graph.kind).toBe('af');
     expect(graph.value).toContain('pan=7.1|');
     expect(graph.value).toContain('BL=0.6*c0-0.6*c1');
-    expect(graph.value).toContain('SR=-0.6*c0+0.6*c1');
+    expect(graph.value).toContain('SR=0.6*c1-0.6*c0');
   });
 
   it('lets the matrix pan use independent side level, extract and polarity', () => {
@@ -74,8 +74,8 @@ describe('buildFilterGraph', () => {
 
     expect(graph.kind).toBe('af');
     expect(graph.value).toContain('FL=0.5*c0-0.5*c1');
-    expect(graph.value).toContain('BL=-0.4*c0+0.4*c1');
-    expect(graph.value).toContain('SL=-0.8*c0+0.8*c1');
+    expect(graph.value).toContain('BL=0.4*c1-0.4*c0');
+    expect(graph.value).toContain('SL=0.8*c1-0.8*c0');
     expect(graph.value).not.toContain('aecho=');
     expect(graph.value).not.toContain('adelay=');
   });
@@ -118,7 +118,7 @@ describe('buildFilterGraph', () => {
       })
     );
 
-    expect(graph.value).toContain('c0=-c0+c1');
+    expect(graph.value).toContain('c0=c1-c0');
     expect(graph.value).toContain('aecho=1:0.88:50:0.4');
     expect(graph.value).toContain('highpass=f=180');
     expect(graph.value).toContain('lowpass=f=8000');

@@ -53,16 +53,15 @@ export function normaliseSettings(raw: unknown): ProcessingOptions {
   // independent rear/side knobs so a refresh does not jump back to defaults.
   if (typeof input.rearLevel !== 'number' && typeof input.surroundLevel === 'number') {
     merged.rearLevel = merged.surroundLevel;
+  }
+  if (typeof input.sideLevel !== 'number' && typeof input.surroundLevel === 'number') {
     merged.sideLevel = merged.surroundLevel;
   }
   if (typeof input.rearDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
     merged.rearDelayMs = merged.surroundDelayMs;
-    merged.sideDelayMs = clamp(
-      merged.surroundDelayMs / 2,
-      0,
-      80,
-      BASE_SPATIAL.sideDelayMs
-    );
+  }
+  if (typeof input.sideDelayMs !== 'number' && typeof input.surroundDelayMs === 'number') {
+    merged.sideDelayMs = clamp(merged.surroundDelayMs / 2, 0, 80, BASE_SPATIAL.sideDelayMs);
   }
   if (typeof input.normalize === 'boolean') merged.normalize = input.normalize;
   if (typeof input.targetLufs === 'number') {

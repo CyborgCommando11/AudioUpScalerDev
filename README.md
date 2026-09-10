@@ -37,7 +37,7 @@ The cinematic preset builds a `filter_complex` graph that ends in a `join` filte
 [fr]pan=stereo|c0=c0|c1=c1[front];
 [ce]pan=mono|c0=0.35*c0+0.35*c1[center];
 [lf]pan=mono|c0=0.4*c0+0.4*c1,lowpass=f=110:poles=2[lfe];
-[su]pan=stereo|c0=c0-c1|c1=-c0+c1,highpass=f=110[surround];
+[su]pan=stereo|c0=c0-c1|c1=c1-c0,highpass=f=110[surround];
 [surround]asplit=2[surb][surs];
 [surb]volume=0.6,adelay=18|18:all=1[back];
 [surs]volume=0.6,adelay=9|9:all=1[side];
