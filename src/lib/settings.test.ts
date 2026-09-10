@@ -67,6 +67,13 @@ describe('normaliseSettings', () => {
     expect(merged.rearLevel).toBe(0.4);
     expect(merged.sideLevel).toBe(0.4);
   });
+
+  it('keeps new upmix engines and discards unknown ones', () => {
+    expect(normaliseSettings({ preset: 'dialogue' }).preset).toBe('dialogue');
+    expect(normaliseSettings({ preset: 'bassDirect' }).preset).toBe('bassDirect');
+    expect(normaliseSettings({ preset: 'passthrough' }).preset).toBe('passthrough');
+    expect(normaliseSettings({ preset: 'neural' }).preset).toBe(DEFAULT_OPTIONS.preset);
+  });
 });
 
 describe('loadSettings / saveSettings', () => {

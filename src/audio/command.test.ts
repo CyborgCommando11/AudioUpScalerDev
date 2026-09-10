@@ -132,6 +132,81 @@ describe('buildFilterGraph', () => {
     expect(graph.value).toContain('loudnorm=I=-16:TP=-1.5:LRA=11');
     expect(graph.value.indexOf('loudnorm')).toBeLessThan(graph.value.indexOf('pan='));
   });
+
+  it('hot-centres dialogue with compression, ducked surrounds and a stronger LFE low-pass', () => {
+    const graph = buildFilterGraph(base({ preset: 'dialogue', layout: '7.1' }));
+
+    expect(graph.kind).toBe('filter_complex');
+    expect(graph.value).toContain('acompressor=threshold=0.125:ratio=2:attack=20:release=250:makeup=1.5');
+    expect(graph.value).toContain('volume=0.27,adelay=18|18:all=1[back]');
+    expect(graph.value).toContain('volume=0.27,adelay=9|9:all=1[side]');
+    expect(graph.value.match(/lowpass=f=80:poles=2/g)?.length).toBe(2);
+    expect(graph.value).toContain('c0=0.4375*c0+0.4375*c1');
+  });
+
+  it('widens music with hall echo, a weaker centre and little LFE', () => {
+    const graph = buildFilterGraph(base({ preset: 'music', layout: '5.1' }));
+
+    expect(graph.kind).toBe('filter_complex');
+    expect(graph.value).toContain('aecho=0.8:0.7:70:0.35');
+    expect(graph.value).toContain('c0=0.2275*c0+0.2275*c1[center]');
+    expect(graph.value).toContain('c0=0.06*c0+0.06*c1,lowpass=f=110');
+    expect(graph.value).toContain('join=inputs=4:channel_layout=5.1');
+  });
+
+  it('decorrelates ambient with a Haas delay, phaser and mild echo', () => {
+    const graph = buildFilterGraph(base({ preset: 'ambient', layout: '7.1' }));
+
+    expect(graph.kind).toBe('filter_complex');
+    expect(graph.value).toContain('adelay=0|10');
+    expect(graph.value).toContain(
+      'aphaser=in_gain=0.4:out_gain=0.74:delay=3:decay=0.4:speed=0.5:type=t'
+    );
+    expect(graph.value).toContain('aecho=0.8:0.45:35:0.3');
+  });
+
+  it('copies the fronts for bass-managed Direct and low-passes a real LFE', () => {
+    const graph = buildFilterGraph(base({ preset: 'bassDirect', layout: '7.1' }));
+
+    expect(graph.kind).toBe('filter_complex');
+    expect(graph.value).toContain('asplit=3[fr][ce][lf]');
+    expect(graph.value).toContain('asplit=3[front][back][side]');
+    expect(graph.value).toContain('lowpass=f=110');
+    expect(graph.value).not.toContain('LFE=0');
+    expect(graph.value).not.toContain('adelay=');
+    expect(graph.value).not.toContain('aecho=');
+  });
+
+  it('uses in-phase downmix-safe coefficients without a stereo-fold comb', () => {
+    const graph = buildFilterGraph(
+      base({ preset: 'itu', layout: '7.1', surroundPhaseInvert: true, rearDelayMs: 40 })
+    );
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toContain('aformat=channel_layouts=stereo');
+    expect(graph.value).toContain('BL=0.4243*c0');
+    expect(graph.value).toContain('BR=0.4243*c1');
+    expect(graph.value).toContain('SL=0.4243*c0');
+    expect(graph.value).toContain('SR=0.4243*c1');
+    expect(graph.value).not.toContain('c0-');
+    expect(graph.value).not.toContain('adelay=');
+  });
+
+  it('skips the stereo fold for passthrough remix', () => {
+    const graph = buildFilterGraph(base({ preset: 'passthrough', layout: '7.1' }));
+
+    expect(graph.kind).toBe('af');
+    expect(graph.value).toBe('aformat=channel_layouts=7.1');
+    expect(graph.value).not.toContain('channel_layouts=stereo');
+  });
+
+  it('treats custom as the cinematic graph with the full desk', () => {
+    const cinematic = buildFilterGraph(base({ preset: 'cinematic', layout: '7.1' }));
+    const custom = buildFilterGraph(base({ preset: 'custom', layout: '7.1' }));
+
+    expect(custom.kind).toBe('filter_complex');
+    expect(custom.value).toBe(cinematic.value);
+  });
 });
 
 describe('buildFFmpegArgs', () => {
@@ -184,13 +259,18 @@ describe('buildFFmpegArgs', () => {
 });
 
 describe('simplifyOptions', () => {
-  it('downgrades the cinematic preset to the single-pass matrix', () => {
+  it('downgrades branched engines to the single-pass matrix', () => {
     expect(simplifyOptions(base({ preset: 'cinematic' })).preset).toBe('matrix');
+    expect(simplifyOptions(base({ preset: 'dialogue' })).preset).toBe('matrix');
+    expect(simplifyOptions(base({ preset: 'bassDirect' })).preset).toBe('matrix');
+    expect(simplifyOptions(base({ preset: 'custom' })).preset).toBe('matrix');
   });
 
   it('returns the same object when there is nothing to simplify', () => {
     const options = base({ preset: 'matrix' });
     expect(simplifyOptions(options)).toBe(options);
+    expect(simplifyOptions(base({ preset: 'itu' })).preset).toBe('itu');
+    expect(simplifyOptions(base({ preset: 'passthrough' })).preset).toBe('passthrough');
   });
 });
 

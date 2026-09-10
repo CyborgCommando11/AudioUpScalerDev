@@ -43,21 +43,21 @@ Shipped on `agent/spatial-fine-tuning-26a1`. A mixing desk for the existing engi
 
 ---
 
-## Slice C — New engines (later)
+## Slice C — New engines (done)
 
-Do not brand as Dolby / DTS Neural.
+Shipped on `agent/upmix-engines-26a1`. Existing Direct / Matrix / Cinematic engines stay. No Dolby / DTS / Neural / Pro Logic branding.
 
 | Engine | Intent |
 | --- | --- |
-| Dialogue / Night | Centre-forward, ducked surrounds, conservative LFE. |
-| Music / Concert | Wider sides, longer rear delay, musical LFE. |
-| Decorrelated ambient | Extra decorrelation so surrounds do not collapse to mono in a room. |
-| Bass-managed Direct | Direct today writes `LFE=0`; this variant applies the crossover. |
-| ITU / downmix-safe | Coefficients that survive a later fold-back to stereo. |
-| Passthrough remix | Skip the stereo fold when the source is already surround. |
-| Custom | User-owned matrix / graph. |
+| Dialogue / Night | Centre-forward, ducked surrounds, stronger LFE low-pass, light compression on FC. |
+| Music / Concert | Weaker centre, wider fronts, hall `aecho` on surrounds, little LFE. |
+| Decorrelated ambient | 10 ms Haas delay on FR plus mild `aphaser` / `aecho` on surrounds. |
+| Bass-managed Direct | Direct copy **with** LFE crossover (Direct still writes `LFE=0`). |
+| Downmix-safe | In-phase coefficients that survive a later fold-back to stereo without combing. |
+| Passthrough remix | Skip the stereo fold; remap the source layout to the target. |
+| Custom | Cinematic graph with every spatial control unlocked. |
 
-Maybe 4.0 and 5.0 layouts.
+4.0 and 5.0 layouts remain a maybe.
 
 ---
 
@@ -172,7 +172,7 @@ Keep existing history **metadata** sync separate from audio blob sync. A cloud f
 | --- | --- |
 | A | Adding a large library track does not crash the tab; refresh restores the queue; first Process is not a cold core fetch; picker `change` is tested. |
 | B | Spatial snapshots round-trip as JSON; mix-desk knobs drive matrix + cinematic graphs; named snapshots apply as patches; meters mute/solo; ComparePlayer can A/B two snapshot renders. |
-| C | At least Dialogue/Night, Music/Concert, and bass-managed Direct, without trademarked names. |
+| C | Dialogue/Night, Music/Concert, bass-managed Direct, decorrelated ambient, downmix-safe, passthrough remix, and Custom ship without trademarked names. |
 | D | Presets + share URLs + folder export work offline with no env vars. |
 | E | Remembered folder works; a media-server plugin is optional and downloads into the tab. |
 | F | Preview is free and local; each file’s full download is locked until a server-verified **per-file** entitlement; batch = N entitlements; fail closed. See [`docs/PAYMENTS.md`](PAYMENTS.md). |

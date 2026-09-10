@@ -3,6 +3,8 @@ import { DEFAULT_OPTIONS } from './codecs';
 import {
   allSpatialResetPatch,
   clampSpatialPatch,
+  engineHint,
+  engineSpatialKeys,
   engineSpatialResetPatch,
   exportSpatialJson,
   formatSum,
@@ -11,6 +13,7 @@ import {
   parseSpatialJson,
   pickSpatial,
   snapshotPatch,
+  spatialControlEnabled,
   SPATIAL_JSON_KIND,
   SPATIAL_SNAPSHOTS,
 } from './spatial';
@@ -60,6 +63,19 @@ describe('spatial snapshots', () => {
     expect(matrix.rearDelayMs).toBeUndefined();
     expect(allSpatialResetPatch().rearDelayMs).toBe(18);
     expect(allSpatialResetPatch().spatialSnapshotId).toBe('film');
+    expect(engineSpatialResetPatch('passthrough').rearDelayMs).toBeUndefined();
+    expect(engineSpatialResetPatch('bassDirect').lfeCrossoverHz).toBe(110);
+    expect(engineSpatialResetPatch('bassDirect').rearDelayMs).toBeUndefined();
+  });
+
+  it('enables mix-desk knobs per engine graph', () => {
+    expect(engineSpatialKeys('passthrough')).toEqual([]);
+    expect(spatialControlEnabled('rearDelayMs', 'matrix', '7.1')).toBe(false);
+    expect(spatialControlEnabled('rearDelayMs', 'custom', '7.1')).toBe(true);
+    expect(spatialControlEnabled('lfeCrossoverHz', 'bassDirect', '5.1')).toBe(true);
+    expect(spatialControlEnabled('surroundPhaseInvert', 'itu', '7.1')).toBe(false);
+    expect(engineHint('dialogue')).toMatch(/compresses FC/i);
+    expect(engineHint('itu')).toMatch(/does not comb/i);
   });
 });
 
