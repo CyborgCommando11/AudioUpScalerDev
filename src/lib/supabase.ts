@@ -1,14 +1,22 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+import { SupabaseClient } from '@supabase/supabase-js';
+import {
+  getCloudConnection,
+  getSupabase,
+  isSupabaseConfigured,
+  subscribeCloud,
+} from './cloud/connection';
 
 /**
- * Supabase is optional: without credentials the app keeps its history in
- * localStorage instead of failing to boot.
+ * Supabase is optional. Without env vars or a pasted BYO project the app
+ * keeps history in localStorage and My Cloud stays disconnected.
+ *
+ * Prefer `getSupabase()` — the active client can switch at runtime when the
+ * user pastes their own project URL + anon key.
  */
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export { getSupabase, isSupabaseConfigured, subscribeCloud, getCloudConnection };
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl as string, supabaseAnonKey as string)
-  : null;
+/**
+ * Snapshot of the client at module load (hosted env only). Runtime BYO
+ * switches are visible through `getSupabase()`.
+ */
+export const supabase: SupabaseClient | null = getSupabase();

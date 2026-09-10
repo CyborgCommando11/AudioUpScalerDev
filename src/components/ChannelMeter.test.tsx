@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ChannelMeter } from './ChannelMeter';
 import { LAYOUTS } from '../audio/codecs';
 
@@ -51,5 +52,17 @@ describe('ChannelMeter', () => {
 
     expect(screen.getByText('-∞ dBFS')).toBeInTheDocument();
     expect(screen.getByRole('meter').firstElementChild).toHaveStyle({ width: '0%' });
+  });
+
+  it('lets a channel be muted and soloed without removing the meter', async () => {
+    const user = userEvent.setup();
+    render(<ChannelMeter names={['FL', 'FR']} peaks={[1, 0.5]} />);
+
+    await user.click(screen.getByRole('button', { name: 'Mute FL' }));
+    expect(screen.getByRole('button', { name: 'Unmute FL' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Solo FR' }));
+    expect(screen.getByRole('button', { name: 'Unsolo FR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('meter')).toHaveLength(2);
   });
 });

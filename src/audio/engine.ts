@@ -1,13 +1,18 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
-import { ProcessingOptions } from '../types/audio';
+import { LayoutId, ProcessingOptions } from '../types/audio';
 import { buildOutputFilename, CODECS } from './codecs';
+import { SourceProbe } from './analyze';
 import {
   buildFFmpegArgs,
+  codecSupportsCover,
+  parseDurationFromLog,
   parseEncoderList,
   parseTimeFromLog,
   simplifyOptions,
+  sourceStreamFromLogs,
 } from './command';
+import { buildSingleStemArgs, buildStemArgs, StemSpec, stemSpecs } from './stems';
 
 const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/';
 
@@ -26,6 +31,19 @@ function toError(value: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
+/** Ordinary non-zero exits must not reload the core; a WASM trap must. */
+export function isWasmTrap(error: unknown): boolean {
+  if (error instanceof WebAssembly.RuntimeError) return true;
+  if (error instanceof Error && error.name === 'RuntimeError') return true;
+  const message = toError(error, '').message.toLowerCase();
+  return (
+    message.includes('unreachable') ||
+    message.includes('wasm') ||
+    message.includes('runtimeerror') ||
+    message.includes('out of bounds')
+  );
+}
+
 export type EngineState = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface EngineInfo {
@@ -37,6 +55,8 @@ export interface EngineInfo {
 
 export interface RunOptions {
   durationSeconds?: number;
+  /** Copy attached art when the source has a video stream and the codec allows it. */
+  copyCover?: boolean;
   onProgress?: (progress: number) => void;
   onLog?: (line: string) => void;
 }
@@ -46,8 +66,14 @@ export interface RunResult {
   filename: string;
   mimeType: string;
   elapsedMs: number;
-  /** Set when the cinematic graph was unavailable and the matrix fallback ran. */
+  /** Set when a branched graph was unavailable and the matrix fallback ran. */
   fellBackToMatrix: boolean;
+}
+
+export interface StemExport {
+  channel: string;
+  filename: string;
+  data: Uint8Array;
 }
 
 export class CancelledError extends Error {
@@ -67,6 +93,9 @@ export class EncodeError extends Error {
 
 const MAX_LOG_LINES = 400;
 
+/** Enough of a container for FFmpeg to print Duration without copying the whole track. */
+const PROBE_PREFIX_BYTES = 8 * 1024 * 1024;
+
 class AudioEngine {
   private ffmpeg: FFmpeg | null = null;
   private loadPromise: Promise<FFmpeg> | null = null;
@@ -76,6 +105,17 @@ class AudioEngine {
   private activeLogHandler: ((line: string) => void) | null = null;
   private cancelled = false;
   private running = false;
+  private runTickets = 0;
+  private opChain: Promise<void> = Promise.resolve();
+
+  private enqueueOp<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(work, work);
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
 
   subscribe(listener: (info: EngineInfo) => void): () => void {
     this.listeners.add(listener);
@@ -174,6 +214,63 @@ class AudioEngine {
     }
   }
 
+  /**
+   * Cheap `ffmpeg -i` metadata read. Ordinary non-zero exit codes are expected
+   * (no output file) and must not reload the core. Serialized with `run` /
+   * `exportStems` so overlapping `exec` cannot poison the wasm instance.
+   */
+  async probe(file: File): Promise<SourceProbe | null> {
+    if (this.info.state !== 'ready' && !this.ffmpeg && !this.loadPromise) return null;
+    return this.enqueueOp(() => this.probeLocked(file));
+  }
+
+  private async probeLocked(file: File): Promise<SourceProbe | null> {
+    let ffmpeg: FFmpeg;
+    try {
+      ffmpeg = await this.load();
+    } catch {
+      return null;
+    }
+
+    const inputName = `probe_${Date.now()}${extensionOf(file.name)}`;
+    const captured: string[] = [];
+    const previous = this.activeLogHandler;
+    this.activeLogHandler = (line) => captured.push(line);
+
+    try {
+      const prefix = new Uint8Array(
+        await file.slice(0, Math.min(file.size, PROBE_PREFIX_BYTES)).arrayBuffer()
+      );
+      await ffmpeg.writeFile(inputName, prefix);
+
+      try {
+        await ffmpeg.exec(['-hide_banner', '-i', inputName]);
+      } catch (error) {
+        if (isWasmTrap(error)) {
+          this.dispose();
+          return null;
+        }
+        // `-i` with no output exits non-zero; the banner is still in the logs.
+      }
+
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+
+      let durationSeconds: number | null = null;
+      for (const line of captured) {
+        durationSeconds ??= parseDurationFromLog(line);
+      }
+      const stream = sourceStreamFromLogs(captured);
+
+      if (durationSeconds == null && stream == null) return null;
+      return { durationSeconds, stream };
+    } catch (error) {
+      if (isWasmTrap(error)) this.dispose();
+      return null;
+    } finally {
+      this.activeLogHandler = previous;
+    }
+  }
+
   private dispose(): void {
     try {
       this.ffmpeg?.terminate();
@@ -186,7 +283,7 @@ class AudioEngine {
   }
 
   cancel(): void {
-    if (!this.running) return;
+    if (!this.running && this.runTickets === 0) return;
     this.cancelled = true;
     this.dispose();
   }
@@ -194,17 +291,34 @@ class AudioEngine {
   async run(
     file: File,
     options: ProcessingOptions,
-    { durationSeconds, onProgress, onLog }: RunOptions = {}
+    maps: RunOptions = {}
   ): Promise<RunResult> {
+    this.cancelled = false;
+    this.runTickets += 1;
+    try {
+      return await this.enqueueOp(() => this.runLocked(file, options, maps));
+    } finally {
+      this.runTickets -= 1;
+    }
+  }
+
+  private async runLocked(
+    file: File,
+    options: ProcessingOptions,
+    { durationSeconds, copyCover, onProgress, onLog }: RunOptions = {}
+  ): Promise<RunResult> {
+    if (this.cancelled) throw new CancelledError();
+
     const ffmpeg = await this.load();
+    if (this.cancelled) throw new CancelledError();
     const startedAt = performance.now();
 
-    this.cancelled = false;
     this.running = true;
 
     const inputName = `input_${Date.now()}${extensionOf(file.name)}`;
     const filename = buildOutputFilename(file.name, options);
     const outputName = `out_${Date.now()}${CODECS[options.codec].extension}`;
+    const wantCover = Boolean(copyCover) && codecSupportsCover(options.codec);
 
     this.activeLogHandler = (line) => {
       onLog?.(line);
@@ -224,13 +338,21 @@ class AudioEngine {
       await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
 
       let fellBackToMatrix = false;
-      let code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options));
+      let cover = wantCover;
+      let code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: cover }));
+
+      if (code !== 0 && cover && !this.cancelled) {
+        cover = false;
+        code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: false }));
+      }
 
       if (code !== 0 && !this.cancelled) {
         const fallback = simplifyOptions(options);
         if (fallback !== options) {
           fellBackToMatrix = true;
-          code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, fallback));
+          code = await ffmpeg.exec(
+            buildFFmpegArgs(inputName, outputName, fallback, { copyCover: cover })
+          );
         }
       }
 
@@ -256,12 +378,14 @@ class AudioEngine {
       if (this.cancelled) throw new CancelledError();
       if (error instanceof EncodeError) throw error;
 
-      // A WebAssembly trap leaves the core unusable, so drop it and let the
-      // next render start from a freshly loaded instance.
-      this.dispose();
-      throw new Error(
-        `${toError(error, 'FFmpeg crashed while rendering this file').message}. The engine has been reloaded.`
-      );
+      if (isWasmTrap(error)) {
+        this.dispose();
+        throw new Error(
+          `${toError(error, 'FFmpeg crashed while rendering this file').message}. The engine has been reloaded.`
+        );
+      }
+
+      throw toError(error, 'FFmpeg crashed while rendering this file');
     } finally {
       this.running = false;
       this.activeLogHandler = null;
@@ -271,6 +395,83 @@ class AudioEngine {
         // The instance is already terminated after a cancel.
       }
     }
+  }
+
+  /**
+   * Splits a completed surround render into mono WAVs for a DAW. Stored as
+   * `Uint8Array`s (the same ArrayBuffer constraint as IndexedDB renders).
+   */
+  async exportStems(
+    data: Uint8Array,
+    filename: string,
+    layout: LayoutId
+  ): Promise<StemExport[]> {
+    return this.enqueueOp(() => this.exportStemsLocked(data, filename, layout));
+  }
+
+  private async exportStemsLocked(
+    data: Uint8Array,
+    filename: string,
+    layout: LayoutId
+  ): Promise<StemExport[]> {
+    const stems = stemSpecs(filename, layout);
+    const ffmpeg = await this.load();
+    this.running = true;
+
+    const inputName = `stems_in_${Date.now()}${extensionOf(filename)}`;
+    const cleanup = async () => {
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+      for (const stem of stems) {
+        await ffmpeg.deleteFile(stem.outputName).catch(() => undefined);
+      }
+    };
+
+    try {
+      await ffmpeg.writeFile(inputName, data);
+
+      let code = await ffmpeg.exec(buildStemArgs(inputName, layout, stems));
+      if (code !== 0) {
+        code = await this.exportStemsOneByOne(ffmpeg, inputName, stems);
+      }
+      if (code !== 0) throw new EncodeError(this.describeFailure(code));
+
+      const files: StemExport[] = [];
+      for (const stem of stems) {
+        const bytes = await ffmpeg.readFile(stem.outputName);
+        if (typeof bytes === 'string') {
+          throw new Error(`FFmpeg returned text instead of audio data for ${stem.channel}`);
+        }
+        files.push({ channel: stem.channel, filename: stem.filename, data: bytes });
+        await ffmpeg.deleteFile(stem.outputName).catch(() => undefined);
+      }
+
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+      return files;
+    } catch (error) {
+      await cleanup();
+      if (error instanceof EncodeError) throw error;
+      if (isWasmTrap(error)) {
+        this.dispose();
+        throw new Error(
+          `${toError(error, 'FFmpeg crashed while exporting stems').message}. The engine has been reloaded.`
+        );
+      }
+      throw toError(error, 'FFmpeg crashed while exporting stems');
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async exportStemsOneByOne(
+    ffmpeg: FFmpeg,
+    inputName: string,
+    stems: StemSpec[]
+  ): Promise<number> {
+    for (const stem of stems) {
+      const code = await ffmpeg.exec(buildSingleStemArgs(inputName, stem.outputName, stem.index));
+      if (code !== 0) return code;
+    }
+    return 0;
   }
 
   private describeFailure(code: number): string {
@@ -290,3 +491,25 @@ function extensionOf(filename: string): string {
 }
 
 export const audioEngine = new AudioEngine();
+
+/** `requestIdleCallback` with a timeout fallback for browsers that lack it. */
+export function scheduleIdleWork(work: () => void, timeoutMs = 1500): () => void {
+  const idle = globalThis.requestIdleCallback;
+  if (typeof idle === 'function') {
+    const id = idle(() => work(), { timeout: timeoutMs });
+    return () => globalThis.cancelIdleCallback(id);
+  }
+
+  const id = globalThis.setTimeout(work, timeoutMs);
+  return () => globalThis.clearTimeout(id);
+}
+
+/**
+ * Fetch and probe the FFmpeg core after first paint so the first add / Process
+ * is not a cold 32 MB WASM download. Failures stay on EngineBadge.
+ */
+export function warmEngineWhenIdle(engine: { load: () => Promise<unknown> } = audioEngine): () => void {
+  return scheduleIdleWork(() => {
+    void engine.load().catch(() => undefined);
+  });
+}

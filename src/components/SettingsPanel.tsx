@@ -1,15 +1,31 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   ChevronDown,
+  Download,
   Gauge,
   Info,
   Layers,
+  Link2,
   Settings2,
   Sparkles,
+  Trash2,
+  Upload,
   Wand2,
 } from 'lucide-react';
 import { LayoutId, ProcessingOptions } from '../types/audio';
+import {
+  allSpatialResetPatch,
+  engineHint,
+  engineSpatialResetPatch,
+  exportSpatialJson,
+  parseSpatialJson,
+  snapshotPatch,
+  spatialControlEnabled,
+  SPATIAL_SNAPSHOT_ORDER,
+  SPATIAL_SNAPSHOTS,
+} from '../audio/spatial';
 import {
   CODEC_ORDER,
   CODECS,
@@ -26,6 +42,8 @@ import {
   validateOptions,
 } from '../audio/codecs';
 import { formatBitrate, formatBytes } from '../audio/format';
+import { downloadBuffer } from '../lib/folderSave';
+import { UserPreset } from '../lib/presets';
 
 interface SettingsPanelProps {
   options: ProcessingOptions;
@@ -34,6 +52,12 @@ interface SettingsPanelProps {
   disabled?: boolean;
   availableEncoders?: string[] | null;
   totalDurationSeconds?: number;
+  presets?: UserPreset[];
+  onSavePreset?: (name: string) => void;
+  onApplyPreset?: (preset: UserPreset) => void;
+  onDeletePreset?: (id: string) => void;
+  onCopyShareUrl?: () => void;
+  shareStatus?: string | null;
 }
 
 interface SliderProps {
@@ -56,7 +80,7 @@ function Slider({ label, value, min, max, step, suffix, disabled, hint, onChange
           {label}
         </label>
         <span className="font-mono text-xs text-cyan-300">
-          {value}
+          {Number.isInteger(step) ? value : Number(value.toFixed(String(step).split('.')[1]?.length ?? 2))}
           {suffix}
         </span>
       </div>
@@ -128,19 +152,126 @@ export function SettingsPanel({
   disabled = false,
   availableEncoders,
   totalDurationSeconds = 0,
+  presets = [],
+  onSavePreset,
+  onApplyPreset,
+  onDeletePreset,
+  onCopyShareUrl,
+  shareStatus,
 }: SettingsPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [presetName, setPresetName] = useState('');
+  const importRef = useRef<HTMLInputElement>(null);
+  const importGenRef = useRef(0);
 
   const codec = CODECS[options.codec];
   const issues = validateOptions(options, availableEncoders);
   const patch = onChange;
+  const spatial = (next: Partial<ProcessingOptions>) =>
+    patch({ ...next, spatialSnapshotId: null });
 
   const sampleRates = codec.sampleRates ?? [...SAMPLE_RATES];
   const showUpmixControls = options.layout !== 'stereo';
-  const advancedActive = showUpmixControls && options.preset === 'cinematic';
+  const copySurrounds =
+    options.preset === 'direct' ||
+    options.preset === 'bassDirect' ||
+    options.preset === 'passthrough';
+  const knob = (key: Parameters<typeof spatialControlEnabled>[0]) =>
+    disabled || !spatialControlEnabled(key, options.preset, options.layout);
 
   return (
     <div className="space-y-7">
+      {(onSavePreset || onCopyShareUrl) && (
+        <section>
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Bookmark className="h-4 w-4 text-cyan-300" />
+            Recipes
+          </h3>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
+            A recipe stores the engine, spatial desk and codec as one patch. Share URLs carry
+            settings only — never audio.
+          </p>
+          {onSavePreset && (
+            <div className="mb-3 flex gap-2">
+              <input
+                type="text"
+                value={presetName}
+                disabled={disabled}
+                maxLength={48}
+                placeholder="Name this mix…"
+                aria-label="Recipe name"
+                className="select-input flex-1"
+                onChange={(event) => setPresetName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return;
+                  event.preventDefault();
+                  const name = presetName.trim();
+                  if (!name) return;
+                  onSavePreset(name);
+                  setPresetName('');
+                }}
+              />
+              <button
+                type="button"
+                disabled={disabled || !presetName.trim()}
+                onClick={() => {
+                  const name = presetName.trim();
+                  if (!name) return;
+                  onSavePreset(name);
+                  setPresetName('');
+                }}
+                className="rounded-xl border border-white/15 px-3 py-2 text-xs font-medium text-slate-200 hover:border-white/30 disabled:opacity-40"
+              >
+                Save
+              </button>
+            </div>
+          )}
+          {presets.length > 0 && (
+            <ul className="mb-3 space-y-1.5">
+              {presets.map((preset) => (
+                <li
+                  key={preset.id}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onApplyPreset?.(preset)}
+                    className="min-w-0 flex-1 truncate text-left text-xs font-medium text-slate-200 hover:text-cyan-200 disabled:opacity-50"
+                  >
+                    {preset.name}
+                  </button>
+                  {onDeletePreset && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-label={`Delete recipe ${preset.name}`}
+                      onClick={() => onDeletePreset(preset.id)}
+                      className="rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-rose-300 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onCopyShareUrl && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onCopyShareUrl}
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-40"
+            >
+              <Link2 className="h-3 w-3" />
+              Copy share URL
+            </button>
+          )}
+          {shareStatus && <p className="mt-2 text-[11px] text-cyan-300">{shareStatus}</p>}
+        </section>
+      )}
+
       <section>
         <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
           <Layers className="h-4 w-4 text-cyan-300" />
@@ -364,8 +495,8 @@ export function SettingsPanel({
         </div>
         <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
           {options.previewSeconds === 0
-            ? 'Encodes each file end to end.'
-            : `Encodes only the first ${options.previewSeconds} seconds, for auditioning spatial settings quickly.`}
+            ? 'Full-length encode runs after this file is paid. Unpaid Process still writes a 30-second preview — that is not a full download.'
+            : `Encodes only the first ${options.previewSeconds} seconds so you can audition for free. The full file is a separate payment for that track.`}
         </p>
       </section>
 
@@ -401,69 +532,327 @@ export function SettingsPanel({
           </button>
 
           {showAdvanced && (
-            <div className="mt-4 grid animate-fade-up gap-5 rounded-xl border border-white/10 bg-black/20 p-4 sm:grid-cols-2">
-              <Slider
-                label="Centre level"
-                value={options.centerLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                hint="Gain applied to the mid signal routed to the centre speaker."
-                onChange={(centerLevel) => patch({ centerLevel })}
-              />
-              <Slider
-                label="Surround level"
-                value={options.surroundLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                hint="Gain applied to the stereo difference signal feeding the rears."
-                onChange={(surroundLevel) => patch({ surroundLevel })}
-              />
-              <Slider
-                label="LFE level"
-                value={options.lfeLevel}
-                min={0}
-                max={1.2}
-                step={0.05}
-                suffix="×"
-                disabled={disabled}
-                onChange={(lfeLevel) => patch({ lfeLevel })}
-              />
-              <Slider
-                label="LFE crossover"
-                value={options.lfeCrossoverHz}
-                min={40}
-                max={250}
-                step={5}
-                suffix=" Hz"
-                disabled={disabled || !advancedActive}
-                hint={
-                  advancedActive
-                    ? 'Low-pass corner for the LFE channel and high-pass corner for the surrounds.'
-                    : 'Available with the Cinematic preset.'
-                }
-                onChange={(lfeCrossoverHz) => patch({ lfeCrossoverHz })}
-              />
-              <Slider
-                label="Surround delay"
-                value={options.surroundDelayMs}
-                min={0}
-                max={45}
-                step={1}
-                suffix=" ms"
-                disabled={disabled || !advancedActive}
-                hint={
-                  advancedActive
-                    ? 'Rear delay, with the side pair set to half this value for depth.'
-                    : 'Available with the Cinematic preset.'
-                }
-                onChange={(surroundDelayMs) => patch({ surroundDelayMs })}
-              />
+            <div className="mt-4 space-y-5 animate-fade-up rounded-xl border border-white/10 bg-black/20 p-4">
+              <p className="text-[11px] leading-relaxed text-slate-500">{engineHint(options.preset)}</p>
+              <div>
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Named snapshots
+                </p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Spatial snapshots">
+                  {SPATIAL_SNAPSHOT_ORDER.map((id) => {
+                    const snapshot = SPATIAL_SNAPSHOTS[id];
+                    const active = options.spatialSnapshotId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={disabled}
+                        title={snapshot.description}
+                        aria-pressed={active}
+                        onClick={() => patch(snapshotPatch(id))}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                          active
+                            ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200'
+                            : 'border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {snapshot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => patch(engineSpatialResetPatch(options.preset))}
+                    className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    Reset this engine
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => patch(allSpatialResetPatch())}
+                    className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    Reset all spatial
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      const blob = new Blob(
+                        [exportSpatialJson(options, options.spatialSnapshotId ?? 'custom')],
+                        { type: 'application/json' }
+                      );
+                      void blob.arrayBuffer().then((data) => {
+                        downloadBuffer(data, 'audioupscaler-spatial.json', 'application/json');
+                      });
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    <Download className="h-3 w-3" />
+                    Export JSON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => importRef.current?.click()}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:border-white/25"
+                  >
+                    <Upload className="h-3 w-3" />
+                    Import JSON
+                  </button>
+                  <input
+                    ref={importRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      const gen = (importGenRef.current += 1);
+                      try {
+                        const text = await file.text();
+                        if (importGenRef.current !== gen) return;
+                        patch(parseSpatialJson(text));
+                        setImportError(null);
+                      } catch (error) {
+                        if (importGenRef.current !== gen) return;
+                        setImportError(
+                          error instanceof Error ? error.message : 'Could not read that snapshot.'
+                        );
+                      }
+                    }}
+                  />
+                </div>
+                {importError && <p className="mt-2 text-[11px] text-amber-300">{importError}</p>}
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Slider
+                  label="Front width"
+                  value={options.frontWidth}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('frontWidth')}
+                  hint="1 keeps the stereo pair; 0 collapses the fronts to mid."
+                  onChange={(frontWidth) => spatial({ frontWidth })}
+                />
+                <Slider
+                  label="Centre extract"
+                  value={options.centerExtract}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('centerExtract')}
+                  hint="How much mid is pulled out of the fronts into the centre."
+                  onChange={(centerExtract) => spatial({ centerExtract })}
+                />
+                <Slider
+                  label="Centre level"
+                  value={options.centerLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={knob('centerLevel')}
+                  hint="Gain applied to the mid signal routed to the centre speaker."
+                  onChange={(centerLevel) => spatial({ centerLevel })}
+                />
+                <Slider
+                  label="Surround level"
+                  value={options.surroundLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={knob('surroundLevel')}
+                  hint="Sets rear and side together. Adjust them independently below."
+                  onChange={(surroundLevel) =>
+                    spatial({ surroundLevel, rearLevel: surroundLevel, sideLevel: surroundLevel })
+                  }
+                />
+                <Slider
+                  label="Rear level"
+                  value={options.rearLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={knob('rearLevel')}
+                  hint={
+                    copySurrounds
+                      ? 'Direct-style engines duplicate the fronts into the rears.'
+                      : options.preset === 'itu'
+                        ? 'In-phase gain for BL/BR so a later stereo fold does not comb.'
+                        : 'Gain for BL/BR after the difference extract.'
+                  }
+                  onChange={(rearLevel) => spatial({ rearLevel })}
+                />
+                <Slider
+                  label="Side level"
+                  value={options.sideLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={knob('sideLevel')}
+                  hint="Gain for SL/SR. 7.1 only."
+                  onChange={(sideLevel) => spatial({ sideLevel })}
+                />
+                <Slider
+                  label="Rear delay"
+                  value={options.rearDelayMs}
+                  min={0}
+                  max={60}
+                  step={1}
+                  suffix=" ms"
+                  disabled={knob('rearDelayMs')}
+                  hint={
+                    spatialControlEnabled('rearDelayMs', options.preset, options.layout)
+                      ? 'Decorrelating delay on BL/BR. Independent of the side pair.'
+                      : 'This engine’s graph has no delay stage.'
+                  }
+                  onChange={(rearDelayMs) => spatial({ rearDelayMs, surroundDelayMs: rearDelayMs })}
+                />
+                <Slider
+                  label="Side delay"
+                  value={options.sideDelayMs}
+                  min={0}
+                  max={60}
+                  step={1}
+                  suffix=" ms"
+                  disabled={knob('sideDelayMs')}
+                  hint="Independent 7.1 side delay. Defaults to 9 ms (half of the 18 ms rear)."
+                  onChange={(sideDelayMs) => spatial({ sideDelayMs })}
+                />
+                <Slider
+                  label="LFE level"
+                  value={options.lfeLevel}
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  suffix="×"
+                  disabled={knob('lfeLevel')}
+                  onChange={(lfeLevel) => spatial({ lfeLevel })}
+                />
+                <Slider
+                  label="LFE low-pass"
+                  value={options.lfeCrossoverHz}
+                  min={40}
+                  max={250}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={knob('lfeCrossoverHz')}
+                  hint={
+                    spatialControlEnabled('lfeCrossoverHz', options.preset, options.layout)
+                      ? 'LFE low-pass corner. Surround high-pass is a separate control.'
+                      : 'This engine’s graph does not filter the LFE.'
+                  }
+                  onChange={(lfeCrossoverHz) => spatial({ lfeCrossoverHz })}
+                />
+                <Slider
+                  label="Surround high-pass"
+                  value={options.surroundHpfHz}
+                  min={20}
+                  max={400}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={knob('surroundHpfHz')}
+                  hint="Independent of the LFE low-pass. Branched graphs only."
+                  onChange={(surroundHpfHz) => spatial({ surroundHpfHz })}
+                />
+                <Slider
+                  label="Surround low-pass"
+                  value={options.surroundLpfHz}
+                  min={0}
+                  max={12000}
+                  step={100}
+                  suffix=" Hz"
+                  disabled={knob('surroundLpfHz')}
+                  hint="0 leaves the surrounds unfiltered at the top. Band-limits rears as ambience."
+                  onChange={(surroundLpfHz) => spatial({ surroundLpfHz })}
+                />
+                <Slider
+                  label="Front high-pass"
+                  value={options.frontHpfHz}
+                  min={0}
+                  max={250}
+                  step={5}
+                  suffix=" Hz"
+                  disabled={knob('frontHpfHz')}
+                  hint="0 disables. Keeps rumble out of the fronts so bass is not doubled with the LFE."
+                  onChange={(frontHpfHz) => spatial({ frontHpfHz })}
+                />
+                <Slider
+                  label="Surround echo mix"
+                  value={options.surroundEchoMix}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('surroundEchoMix')}
+                  hint="Wet mix for aecho. Delay must also be above zero."
+                  onChange={(surroundEchoMix) => spatial({ surroundEchoMix })}
+                />
+                <Slider
+                  label="Surround echo"
+                  value={options.surroundEchoMs}
+                  min={0}
+                  max={120}
+                  step={5}
+                  suffix=" ms"
+                  disabled={knob('surroundEchoMs')}
+                  hint="0 disables aecho. Small values add a room tail on the surrounds."
+                  onChange={(surroundEchoMs) => spatial({ surroundEchoMs })}
+                />
+                <Slider
+                  label="Surround echo decay"
+                  value={options.surroundEchoDecay}
+                  min={0}
+                  max={0.9}
+                  step={0.05}
+                  suffix=""
+                  disabled={knob('surroundEchoDecay')}
+                  hint="aecho decay coefficient. Used when mix and delay are above zero."
+                  onChange={(surroundEchoDecay) => spatial({ surroundEchoDecay })}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={options.surroundPhaseInvert}
+                    disabled={knob('surroundPhaseInvert')}
+                    aria-label="Invert surround polarity"
+                    onChange={(event) => spatial({ surroundPhaseInvert: event.target.checked })}
+                  />
+                  Invert surround polarity
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-400">
+                  LFE slope
+                  <select
+                    aria-label="LFE slope"
+                    value={options.lfeSlope}
+                    disabled={knob('lfeSlope')}
+                    onChange={(event) =>
+                      spatial({ lfeSlope: Number(event.target.value) as 6 | 12 | 24 })
+                    }
+                    className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-xs text-slate-200"
+                  >
+                    <option value={6}>6 dB/oct</option>
+                    <option value={12}>12 dB/oct</option>
+                    <option value={24}>24 dB/oct</option>
+                  </select>
+                </label>
+              </div>
             </div>
           )}
         </section>
