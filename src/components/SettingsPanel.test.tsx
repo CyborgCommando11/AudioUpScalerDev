@@ -9,8 +9,8 @@ function renderPanel(patch: Partial<ProcessingOptions> = {}, extra = {}) {
   const onChange = vi.fn();
   const options = { ...DEFAULT_OPTIONS, ...patch };
 
-  render(<SettingsPanel options={options} onChange={onChange} {...extra} />);
-  return { onChange, options };
+  const view = render(<SettingsPanel options={options} onChange={onChange} {...extra} />);
+  return { onChange, options, unmount: view.unmount };
 }
 
 describe('SettingsPanel', () => {
@@ -81,13 +81,14 @@ describe('SettingsPanel', () => {
 
   it('emits house-curve patches and explains a missing equalizer filter', async () => {
     const user = userEvent.setup();
-    const { onChange } = renderPanel();
+    const { onChange, unmount } = renderPanel();
 
     await user.click(screen.getByLabelText('House curve off'));
     expect(onChange).toHaveBeenCalledWith({ eqEnabled: true });
+    unmount();
 
     renderPanel({ eqEnabled: true }, { availableFilters: ['volume'] });
-    expect(screen.getByText(/does not include the/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/does not include the/i);
     expect(screen.queryByLabelText('House curve on')).not.toBeInTheDocument();
   });
 
