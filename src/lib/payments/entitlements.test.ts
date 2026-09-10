@@ -64,7 +64,7 @@ describe('decideCanExport', () => {
       decideCanExport({
         queueUseId: 'use-b',
         fileIdentity: 'hash-b',
-        server: { ...paidServer, allowed: false, status: 'pending' },
+        server: { allowed: false, status: 'pending', fileIdentity: 'hash-b' },
         cached: buildServerGrant('use-a', 'hash-a', 'sig', Date.now() + 60_000),
         online: true,
         authenticated: true,
