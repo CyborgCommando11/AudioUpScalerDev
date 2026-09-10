@@ -74,6 +74,8 @@ export interface SourceStreamInfo {
   sampleRate: number;
   layout: string;
   bitrateKbps: number | null;
+  /** True when FFmpeg reported an attached picture / video stream on the source. */
+  hasCover?: boolean;
 }
 
 export interface AudioAnalysis {
@@ -119,6 +121,11 @@ export interface Job {
   /** Non-fatal user-visible note, e.g. waveform skipped for a large file. */
   notice?: string;
   options: ProcessingOptions;
+  /**
+   * Patch applied over the batch settings for this track only.
+   * Omitted / empty means the job follows the desk.
+   */
+  optionsOverride?: Partial<ProcessingOptions> | null;
 }
 
 export interface HistoryEntry {

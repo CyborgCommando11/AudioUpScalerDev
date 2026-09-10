@@ -100,3 +100,44 @@ export function saveSettings(
     // Persisting preferences is a convenience, never a hard requirement.
   }
 }
+
+const SETTINGS_KEYS = Object.keys(DEFAULT_OPTIONS) as Array<keyof ProcessingOptions>;
+
+/**
+ * Fields that differ from `baseline`. Used for share URLs and compact recipes
+ * so an all-defaults payload stays tiny.
+ */
+export function settingsPatch(
+  options: ProcessingOptions,
+  baseline: ProcessingOptions = DEFAULT_OPTIONS
+): Partial<ProcessingOptions> {
+  const patch: Partial<ProcessingOptions> = {};
+  for (const key of SETTINGS_KEYS) {
+    if (options[key] !== baseline[key]) {
+      (patch as Record<string, unknown>)[key] = options[key];
+    }
+  }
+  return patch;
+}
+
+/** Merges a patch onto current settings and re-validates against this build. */
+export function applySettingsPatch(
+  current: ProcessingOptions,
+  patch: Partial<ProcessingOptions>
+): ProcessingOptions {
+  return normaliseSettings({ ...current, ...patch });
+}
+
+/**
+ * Batch desk plus an optional per-job override. An empty override follows the
+ * desk so two jobs in the same tick still share one settings object.
+ */
+export function effectiveJobOptions(
+  batch: ProcessingOptions,
+  override?: Partial<ProcessingOptions> | null
+): ProcessingOptions {
+  if (!override) return batch;
+  const keys = Object.keys(override);
+  if (keys.length === 0) return batch;
+  return applySettingsPatch(batch, override);
+}

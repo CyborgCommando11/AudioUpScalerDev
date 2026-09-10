@@ -1,4 +1,4 @@
-import { LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
+import { CodecId, LayoutId, ProcessingOptions, SourceStreamInfo } from '../types/audio';
 import { CODECS, LAYOUTS, resolveEncoder } from './codecs';
 import {
   differenceGains,
@@ -299,10 +299,29 @@ function encoderArgs(options: ProcessingOptions): string[] {
   }
 }
 
+export interface EncodeMaps {
+  /**
+   * Map an attached picture from the source. Only set this when FFmpeg has
+   * already reported a video stream — a missing stream fails the encode.
+   */
+  copyCover?: boolean;
+}
+
+/** FLAC, ALAC/M4A, AAC and MP3 can carry tags; WAV has no standard cover slot. */
+export function codecSupportsTags(codec: CodecId): boolean {
+  return codec === 'flac' || codec === 'alac' || codec === 'aac' || codec === 'mp3';
+}
+
+/** Cover art is copied with `-c:v copy` into FLAC and M4A. MP3 pics are deferred. */
+export function codecSupportsCover(codec: CodecId): boolean {
+  return codec === 'flac' || codec === 'alac' || codec === 'aac';
+}
+
 export function buildFFmpegArgs(
   inputName: string,
   outputName: string,
-  options: ProcessingOptions
+  options: ProcessingOptions,
+  maps: EncodeMaps = {}
 ): string[] {
   const graph = buildFilterGraph(options);
   const args = ['-hide_banner', '-y', '-i', inputName];
@@ -311,6 +330,16 @@ export function buildFFmpegArgs(
     args.push('-filter_complex', graph.value, '-map', graph.outLabel as string);
   } else {
     args.push('-af', graph.value, '-map', '0:a:0');
+  }
+
+  const copyCover = Boolean(maps.copyCover) && codecSupportsCover(options.codec);
+  if (copyCover) {
+    args.push('-map', '0:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic');
+  }
+
+  if (codecSupportsTags(options.codec)) {
+    args.push('-map_metadata', '0');
+    if (options.codec === 'mp3') args.push('-id3v2_version', '3');
   }
 
   args.push(...encoderArgs(options));
@@ -373,6 +402,25 @@ export function parseSourceStream(line: string): SourceStreamInfo | null {
     layout: layout.trim(),
     bitrateKbps: bitrate ? Number(bitrate) : null,
   };
+}
+
+/** True when FFmpeg listed a video / attached-picture stream on the input. */
+export function parseAttachedPic(line: string): boolean {
+  return /Stream #\d+:\d+[^:]*: Video:/i.test(line);
+}
+
+/** Combines audio stream facts with a cover-art flag from a block of logs. */
+export function sourceStreamFromLogs(lines: readonly string[]): SourceStreamInfo | null {
+  let stream: SourceStreamInfo | null = null;
+  let hasCover = false;
+
+  for (const line of lines) {
+    stream ??= parseSourceStream(line);
+    if (parseAttachedPic(line)) hasCover = true;
+  }
+
+  if (!stream) return null;
+  return hasCover ? { ...stream, hasCover: true } : stream;
 }
 
 const ENCODER_PATTERN = /^\s*[A-Z.]{6}\s+(\S+)\s+/;

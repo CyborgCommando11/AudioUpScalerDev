@@ -15,6 +15,7 @@ export interface QueueSourceRecord extends QueueSourceMeta {
   message: string;
   notice?: string;
   options: ProcessingOptions;
+  optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
   source?: SourceStreamInfo;
   data: ArrayBuffer;
@@ -27,6 +28,7 @@ export interface QueueSourceInput {
   message: string;
   notice?: string;
   options: ProcessingOptions;
+  optionsOverride?: Partial<ProcessingOptions> | null;
   analysis?: AudioAnalysis;
   source?: SourceStreamInfo;
   createdAt?: number;
@@ -79,6 +81,7 @@ export function jobFromQueueRecord(record: QueueSourceRecord): Job {
     analysis: record.analysis,
     source: record.source,
     options: record.options ? { ...DEFAULT_OPTIONS, ...record.options } : { ...DEFAULT_OPTIONS },
+    optionsOverride: record.optionsOverride ?? undefined,
   };
 }
 
@@ -143,6 +146,7 @@ export class QueueStore {
     message,
     notice,
     options,
+    optionsOverride,
     analysis,
     source,
     createdAt = Date.now(),
@@ -159,6 +163,7 @@ export class QueueStore {
       message,
       notice,
       options,
+      optionsOverride,
       analysis,
       source,
       data: await file.arrayBuffer(),
@@ -209,7 +214,10 @@ export class QueueStore {
   async updateMeta(
     id: string,
     patch: Partial<
-      Pick<QueueSourceRecord, 'status' | 'message' | 'notice' | 'analysis' | 'source' | 'options'>
+      Pick<
+        QueueSourceRecord,
+        'status' | 'message' | 'notice' | 'analysis' | 'source' | 'options' | 'optionsOverride'
+      >
     >
   ): Promise<void> {
     await this.transact('readwrite', async (store) => {

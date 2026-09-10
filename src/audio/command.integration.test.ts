@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildFFmpegArgs } from './command';
 import { DEFAULT_OPTIONS } from './codecs';
 import { ProcessingOptions } from '../types/audio';
+import { buildStemArgs, stemSpecs } from './stems';
 
 /**
  * Runs the generated argument lists through a real FFmpeg binary so filter
@@ -309,5 +310,91 @@ describe.runIf(hasFFmpeg())('generated FFmpeg commands (real binary)', () => {
     // FL, FR, FC, LFE, BL, BR, SL, SR followed by the overall summary.
     expect(peaks.length).toBeGreaterThanOrEqual(8);
     expect(peaks[2]).toBeLessThan(peaks[0]);
+  });
+
+  it('copies title and album tags into a FLAC render', () => {
+    const tagged = join(workDir, 'tagged.flac');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-y',
+        '-i',
+        input,
+        '-c:a',
+        'flac',
+        '-metadata',
+        'title=Night Drive',
+        '-metadata',
+        'album=Local Mixes',
+        tagged,
+      ],
+      { stdio: 'pipe' }
+    );
+
+    const output = join(workDir, 'tagged-out.flac');
+    execFileSync(
+      'ffmpeg',
+      buildFFmpegArgs(tagged, output, base({ previewSeconds: 1, sampleRate: 48000 })),
+      { stdio: 'pipe' }
+    );
+
+    const probe = execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format_tags=title,album',
+      '-of',
+      'json',
+      output,
+    ]).toString();
+
+    const tags = JSON.parse(probe).format?.tags ?? {};
+    expect(String(tags.title ?? tags.TITLE)).toMatch(/Night Drive/i);
+    expect(String(tags.album ?? tags.ALBUM)).toMatch(/Local Mixes/i);
+  });
+
+  it('splits a 5.1 render into six mono WAV stems', () => {
+    const surround = join(workDir, 'stems-src.wav');
+    execFileSync(
+      'ffmpeg',
+      buildFFmpegArgs(
+        input,
+        surround,
+        base({
+          codec: 'wav',
+          layout: '5.1',
+          bitDepth: 24,
+          sampleRate: 48000,
+          preset: 'matrix',
+          previewSeconds: 1,
+        })
+      ),
+      { stdio: 'pipe' }
+    );
+
+    const stems = stemSpecs('stems-src.wav', '5.1');
+    execFileSync('ffmpeg', buildStemArgs(surround, '5.1', stems), {
+      cwd: workDir,
+      stdio: 'pipe',
+    });
+
+    for (const stem of stems) {
+      const path = join(workDir, stem.outputName);
+      const probe = execFileSync('ffprobe', [
+        '-v',
+        'error',
+        '-select_streams',
+        'a:0',
+        '-show_entries',
+        'stream=codec_name,channels',
+        '-of',
+        'json',
+        path,
+      ]).toString();
+      const stream = JSON.parse(probe).streams[0] as { codec_name: string; channels: number };
+      expect(stream.channels).toBe(1);
+      expect(stream.codec_name).toBe('pcm_s24le');
+    }
   });
 });

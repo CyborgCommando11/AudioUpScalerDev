@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFFmpegArgs,
   buildFilterGraph,
+  parseAttachedPic,
   parseDurationFromLog,
   parseEncoderList,
   parseSourceStream,
   parseTimeFromLog,
   simplifyOptions,
+  sourceStreamFromLogs,
 } from './command';
 import { DEFAULT_OPTIONS } from './codecs';
 import { ProcessingOptions } from '../types/audio';
@@ -256,6 +258,30 @@ describe('buildFFmpegArgs', () => {
     const args = buildFFmpegArgs('a', 'b.m4a', base({ codec: 'aac', bitrateKbps: 512 }));
     expect(args.join(' ')).toContain('-c:a aac -b:a 512k');
   });
+
+  it('copies source tags into FLAC and ALAC', () => {
+    expect(buildFFmpegArgs('a', 'b.flac', base()).join(' ')).toContain('-map_metadata 0');
+    expect(
+      buildFFmpegArgs('a', 'b.m4a', base({ codec: 'alac', layout: '5.1' })).join(' ')
+    ).toContain('-map_metadata 0');
+    expect(buildFFmpegArgs('a', 'b.wav', base({ codec: 'wav' })).join(' ')).not.toContain(
+      '-map_metadata'
+    );
+  });
+
+  it('maps attached cover art only when asked and the codec can carry it', () => {
+    const withCover = buildFFmpegArgs('a', 'b.flac', base(), { copyCover: true }).join(' ');
+    expect(withCover).toContain('-map 0:v:0');
+    expect(withCover).toContain('-c:v copy');
+    expect(withCover).toContain('-disposition:v:0 attached_pic');
+
+    expect(buildFFmpegArgs('a', 'b.flac', base(), { copyCover: false }).join(' ')).not.toContain(
+      '0:v:0'
+    );
+    expect(
+      buildFFmpegArgs('a', 'b.wav', base({ codec: 'wav' }), { copyCover: true }).join(' ')
+    ).not.toContain('0:v:0');
+  });
 });
 
 describe('simplifyOptions', () => {
@@ -323,6 +349,25 @@ describe('parseSourceStream', () => {
 
   it('ignores video stream lines', () => {
     expect(parseSourceStream('  Stream #0:1: Video: mjpeg, yuvj420p(pc), 500x500')).toBeNull();
+  });
+
+  it('flags an attached picture from a video stream line', () => {
+    expect(parseAttachedPic('  Stream #0:1: Video: mjpeg, yuvj420p(pc), 500x500')).toBe(true);
+    expect(parseAttachedPic('  Stream #0:0: Audio: flac, 44100 Hz, stereo')).toBe(false);
+  });
+
+  it('combines audio facts with a cover flag from a log block', () => {
+    const stream = sourceStreamFromLogs([
+      '  Stream #0:0: Audio: flac, 44100 Hz, stereo, s16, 800 kb/s',
+      '  Stream #0:1: Video: mjpeg, yuvj420p(pc), 500x500',
+    ]);
+    expect(stream).toEqual({
+      codec: 'flac',
+      sampleRate: 44100,
+      layout: 'stereo',
+      bitrateKbps: 800,
+      hasCover: true,
+    });
   });
 });
 

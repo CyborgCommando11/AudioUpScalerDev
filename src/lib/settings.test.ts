@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadSettings, normaliseSettings, saveSettings, SETTINGS_KEY } from './settings';
+import {
+  applySettingsPatch,
+  effectiveJobOptions,
+  loadSettings,
+  normaliseSettings,
+  saveSettings,
+  SETTINGS_KEY,
+  settingsPatch,
+} from './settings';
 import { DEFAULT_OPTIONS } from '../audio/codecs';
 
 describe('normaliseSettings', () => {
@@ -89,5 +97,43 @@ describe('loadSettings / saveSettings', () => {
   it('returns the defaults when storage holds invalid JSON', () => {
     window.localStorage.setItem(SETTINGS_KEY, '{oops');
     expect(loadSettings()).toEqual(DEFAULT_OPTIONS);
+  });
+});
+
+describe('settingsPatch', () => {
+  it('omits fields that still match the defaults', () => {
+    expect(settingsPatch(DEFAULT_OPTIONS)).toEqual({});
+    expect(settingsPatch({ ...DEFAULT_OPTIONS, codec: 'wav', preset: 'dialogue' })).toEqual({
+      codec: 'wav',
+      preset: 'dialogue',
+    });
+  });
+});
+
+describe('applySettingsPatch', () => {
+  it('merges a patch onto current settings without dropping other fields', () => {
+    const next = applySettingsPatch(
+      { ...DEFAULT_OPTIONS, codec: 'wav' },
+      { preset: 'music', layout: '5.1' }
+    );
+
+    expect(next.codec).toBe('wav');
+    expect(next.preset).toBe('music');
+    expect(next.layout).toBe('5.1');
+  });
+});
+
+describe('effectiveJobOptions', () => {
+  it('returns the batch settings when there is no override', () => {
+    expect(effectiveJobOptions(DEFAULT_OPTIONS)).toBe(DEFAULT_OPTIONS);
+    expect(effectiveJobOptions(DEFAULT_OPTIONS, {})).toBe(DEFAULT_OPTIONS);
+    expect(effectiveJobOptions(DEFAULT_OPTIONS, null)).toBe(DEFAULT_OPTIONS);
+  });
+
+  it('applies a per-job patch on top of the batch desk', () => {
+    const next = effectiveJobOptions(DEFAULT_OPTIONS, { preset: 'dialogue', codec: 'wav' });
+    expect(next.preset).toBe('dialogue');
+    expect(next.codec).toBe('wav');
+    expect(next.layout).toBe(DEFAULT_OPTIONS.layout);
   });
 });

@@ -37,8 +37,8 @@ if (typeof Blob.prototype.text !== 'function') {
 
 if (typeof window.HTMLMediaElement.prototype.play !== 'function') {
   window.HTMLMediaElement.prototype.play = () => Promise.resolve();
-  window.HTMLMediaElement.prototype.pause = () => undefined;
 }
+window.HTMLMediaElement.prototype.pause = () => undefined;
 
 afterEach(() => {
   cleanup();

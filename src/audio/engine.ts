@@ -1,16 +1,18 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
-import { ProcessingOptions } from '../types/audio';
+import { LayoutId, ProcessingOptions } from '../types/audio';
 import { buildOutputFilename, CODECS } from './codecs';
 import { SourceProbe } from './analyze';
 import {
   buildFFmpegArgs,
+  codecSupportsCover,
   parseDurationFromLog,
   parseEncoderList,
-  parseSourceStream,
   parseTimeFromLog,
   simplifyOptions,
+  sourceStreamFromLogs,
 } from './command';
+import { buildSingleStemArgs, buildStemArgs, StemSpec, stemSpecs } from './stems';
 
 const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/';
 
@@ -40,6 +42,8 @@ export interface EngineInfo {
 
 export interface RunOptions {
   durationSeconds?: number;
+  /** Copy attached art when the source has a video stream and the codec allows it. */
+  copyCover?: boolean;
   onProgress?: (progress: number) => void;
   onLog?: (line: string) => void;
 }
@@ -51,6 +55,12 @@ export interface RunResult {
   elapsedMs: number;
   /** Set when a branched graph was unavailable and the matrix fallback ran. */
   fellBackToMatrix: boolean;
+}
+
+export interface StemExport {
+  channel: string;
+  filename: string;
+  data: Uint8Array;
 }
 
 export class CancelledError extends Error {
@@ -220,11 +230,10 @@ class AudioEngine {
       await ffmpeg.deleteFile(inputName).catch(() => undefined);
 
       let durationSeconds: number | null = null;
-      let stream = null as SourceProbe['stream'];
       for (const line of captured) {
         durationSeconds ??= parseDurationFromLog(line);
-        stream ??= parseSourceStream(line);
       }
+      const stream = sourceStreamFromLogs(captured);
 
       if (durationSeconds == null && stream == null) return null;
       return { durationSeconds, stream };
@@ -256,7 +265,7 @@ class AudioEngine {
   async run(
     file: File,
     options: ProcessingOptions,
-    { durationSeconds, onProgress, onLog }: RunOptions = {}
+    { durationSeconds, copyCover, onProgress, onLog }: RunOptions = {}
   ): Promise<RunResult> {
     while (this.probing) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -271,6 +280,7 @@ class AudioEngine {
     const inputName = `input_${Date.now()}${extensionOf(file.name)}`;
     const filename = buildOutputFilename(file.name, options);
     const outputName = `out_${Date.now()}${CODECS[options.codec].extension}`;
+    const wantCover = Boolean(copyCover) && codecSupportsCover(options.codec);
 
     this.activeLogHandler = (line) => {
       onLog?.(line);
@@ -290,13 +300,21 @@ class AudioEngine {
       await ffmpeg.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
 
       let fellBackToMatrix = false;
-      let code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options));
+      let cover = wantCover;
+      let code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: cover }));
+
+      if (code !== 0 && cover && !this.cancelled) {
+        cover = false;
+        code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, options, { copyCover: false }));
+      }
 
       if (code !== 0 && !this.cancelled) {
         const fallback = simplifyOptions(options);
         if (fallback !== options) {
           fellBackToMatrix = true;
-          code = await ffmpeg.exec(buildFFmpegArgs(inputName, outputName, fallback));
+          code = await ffmpeg.exec(
+            buildFFmpegArgs(inputName, outputName, fallback, { copyCover: cover })
+          );
         }
       }
 
@@ -337,6 +355,69 @@ class AudioEngine {
         // The instance is already terminated after a cancel.
       }
     }
+  }
+
+  /**
+   * Splits a completed surround render into mono WAVs for a DAW. Stored as
+   * `Uint8Array`s (the same ArrayBuffer constraint as IndexedDB renders).
+   */
+  async exportStems(
+    data: Uint8Array,
+    filename: string,
+    layout: LayoutId
+  ): Promise<StemExport[]> {
+    while (this.running || this.probing) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    const stems = stemSpecs(filename, layout);
+    const ffmpeg = await this.load();
+    this.running = true;
+
+    const inputName = `stems_in_${Date.now()}${extensionOf(filename)}`;
+
+    try {
+      await ffmpeg.writeFile(inputName, data);
+
+      let code = await ffmpeg.exec(buildStemArgs(inputName, layout, stems));
+      if (code !== 0) {
+        code = await this.exportStemsOneByOne(ffmpeg, inputName, stems);
+      }
+      if (code !== 0) throw new EncodeError(this.describeFailure(code));
+
+      const files: StemExport[] = [];
+      for (const stem of stems) {
+        const bytes = await ffmpeg.readFile(stem.outputName);
+        if (typeof bytes === 'string') {
+          throw new Error(`FFmpeg returned text instead of audio data for ${stem.channel}`);
+        }
+        files.push({ channel: stem.channel, filename: stem.filename, data: bytes });
+        await ffmpeg.deleteFile(stem.outputName).catch(() => undefined);
+      }
+
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+      return files;
+    } catch (error) {
+      if (error instanceof EncodeError) throw error;
+      this.dispose();
+      throw new Error(
+        `${toError(error, 'FFmpeg crashed while exporting stems').message}. The engine has been reloaded.`
+      );
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async exportStemsOneByOne(
+    ffmpeg: FFmpeg,
+    inputName: string,
+    stems: StemSpec[]
+  ): Promise<number> {
+    for (const stem of stems) {
+      const code = await ffmpeg.exec(buildSingleStemArgs(inputName, stem.outputName, stem.index));
+      if (code !== 0) return code;
+    }
+    return 0;
   }
 
   private describeFailure(code: number): string {
