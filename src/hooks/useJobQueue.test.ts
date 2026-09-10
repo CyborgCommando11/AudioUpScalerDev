@@ -70,7 +70,7 @@ describe('useJobQueue', () => {
 
   it('does not hash or fully read a source when payments are off', async () => {
     vi.mocked(audioEngine.probe).mockClear();
-    const file = new File(['not audio'], 'free.wav', { type: 'audio/wav' });
+    const file = new File([new Uint8Array(4 * 1024 * 1024)], 'free.wav', { type: 'audio/wav' });
     const read = vi.spyOn(file, 'arrayBuffer');
     const { result } = renderHook(() =>
       useJobQueue({
