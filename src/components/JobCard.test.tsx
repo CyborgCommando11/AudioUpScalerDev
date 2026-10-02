@@ -1,0 +1,143 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { JobCard } from './JobCard';
+import { DEFAULT_OPTIONS } from '../audio/codecs';
+import { Job } from '../types/audio';
+
+function makeJob(patch: Partial<Job> = {}): Job {
+  return {
+    id: 'job-1',
+    file: new File(['audio'], 'track.mp3', { type: 'audio/mpeg' }),
+    name: 'track.mp3',
+    size: 1024 * 500,
+    status: 'queued',
+    progress: 0,
+    message: 'Waiting in queue',
+    options: { ...DEFAULT_OPTIONS },
+    ...patch,
+  };
+}
+
+function renderCard(job: Job) {
+  const onRemove = vi.fn();
+  const onDownload = vi.fn();
+  const onRetry = vi.fn();
+
+  render(<JobCard job={job} onRemove={onRemove} onDownload={onDownload} onRetry={onRetry} />);
+  return { onRemove, onDownload, onRetry };
+}
+
+const completedJob = (patch: Partial<Job> = {}) =>
+  makeJob({
+    status: 'complete',
+    progress: 100,
+    message: 'Complete',
+    source: { codec: 'mp3', sampleRate: 44100, layout: 'stereo', bitrateKbps: 320 },
+    result: {
+      blob: new Blob(['x'.repeat(2048)]),
+      filename: 'track_7.1_96kHz_24bit.flac',
+      url: 'blob:result',
+      peaks: [0.2, 0.8],
+      channelPeaks: [0.9, 0.9, 0.5, 0.1, 0.7, 0.7, 0.7, 0.7],
+      elapsedMs: 1500,
+    },
+    ...patch,
+  });
+
+describe('JobCard', () => {
+  it('shows what FFmpeg read and what it wrote', () => {
+    renderCard(completedJob());
+
+    expect(screen.getByText('44.1 kHz · stereo · MP3')).toBeInTheDocument();
+    expect(screen.getByText('96 kHz · 7.1 · 24-bit FLAC')).toBeInTheDocument();
+  });
+
+  it('describes a lossy target by its bitrate instead of bit depth', () => {
+    renderCard(
+      completedJob({
+        options: { ...DEFAULT_OPTIONS, codec: 'aac', bitrateKbps: 512, sampleRate: 48000 },
+      })
+    );
+
+    expect(screen.getByText('48 kHz · 7.1 · 512 kbps AAC')).toBeInTheDocument();
+  });
+
+  it('shows PCM sources without their decoder suffix', () => {
+    renderCard(
+      completedJob({
+        source: { codec: 'pcm_s16le', sampleRate: 48000, layout: 'stereo', bitrateKbps: 1536 },
+      })
+    );
+
+    expect(screen.getByText('48 kHz · stereo · PCM')).toBeInTheDocument();
+  });
+
+  it('omits the conversion summary until FFmpeg has reported the source', () => {
+    renderCard(completedJob({ source: undefined }));
+    expect(screen.queryByText(/kHz · stereo/)).not.toBeInTheDocument();
+  });
+
+  it('reports the encode result', () => {
+    renderCard(completedJob());
+
+    expect(screen.getByText('1.5 s')).toBeInTheDocument();
+    expect(screen.getByText('2.0 KB')).toBeInTheDocument();
+    expect(screen.getByText('track_7.1_96kHz_24bit.flac')).toBeInTheDocument();
+  });
+
+  it('meters every rendered channel', () => {
+    renderCard(completedJob());
+
+    expect(screen.getByText('Channel peaks')).toBeInTheDocument();
+    expect(screen.getAllByRole('meter')).toHaveLength(8);
+    expect(screen.getByRole('meter', { name: 'LFE peak level' })).toHaveAttribute(
+      'aria-valuenow',
+      '-20'
+    );
+  });
+
+  it('downloads the render on request', async () => {
+    const user = userEvent.setup();
+    const { onDownload } = renderCard(completedJob());
+
+    await user.click(screen.getByRole('button', { name: /Download/ }));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a failed job go back into the queue', async () => {
+    const user = userEvent.setup();
+    const { onRetry } = renderCard(
+      makeJob({ status: 'error', error: 'FFmpeg exited with code 1', message: 'Failed' })
+    );
+
+    expect(screen.getByText('FFmpeg exited with code 1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Return to queue/ }));
+    expect(onRetry).toHaveBeenCalledWith('job-1');
+  });
+
+  it('offers the same recovery after a cancellation', async () => {
+    const user = userEvent.setup();
+    const { onRetry } = renderCard(makeJob({ status: 'cancelled', message: 'Cancelled' }));
+
+    await user.click(screen.getByRole('button', { name: /Return to queue/ }));
+    expect(onRetry).toHaveBeenCalledWith('job-1');
+  });
+
+  it('does not offer recovery while a render is in flight', () => {
+    renderCard(makeJob({ status: 'processing', progress: 42, message: 'Rendering channels' }));
+
+    expect(screen.queryByRole('button', { name: /Return to queue/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
+    expect(screen.getByText('Rendering channels')).toBeInTheDocument();
+  });
+
+  it('removes a job on request', async () => {
+    const user = userEvent.setup();
+    const { onRemove } = renderCard(makeJob());
+
+    await user.click(screen.getByRole('button', { name: 'Remove track.mp3' }));
+    expect(onRemove).toHaveBeenCalledWith('job-1');
+  });
+});

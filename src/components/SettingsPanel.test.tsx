@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { SettingsPanel } from './SettingsPanel';
+import { DEFAULT_OPTIONS } from '../audio/codecs';
+import { ProcessingOptions } from '../types/audio';
+
+function renderPanel(patch: Partial<ProcessingOptions> = {}, extra = {}) {
+  const onChange = vi.fn();
+  const options = { ...DEFAULT_OPTIONS, ...patch };
+
+  render(<SettingsPanel options={options} onChange={onChange} {...extra} />);
+  return { onChange, options };
+}
+
+describe('SettingsPanel', () => {
+  it('shows the uncompressed bitrate of the selected format', () => {
+    renderPanel();
+    expect(screen.getByText('18.43 Mbps')).toBeInTheDocument();
+  });
+
+  it('offers a one-click fix for an unsupported codec and layout pairing', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel({ codec: 'alac', layout: '7.1' });
+
+    expect(screen.getByText(/cannot carry a 7.1 Surround stream/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Switch to 5.1 Surround' }));
+    expect(onChange).toHaveBeenCalledWith({ layout: '5.1' });
+  });
+
+  it('emits only the fields that changed so rapid edits cannot clobber each other', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    await user.click(screen.getByRole('button', { name: /5.1 Surround/ }));
+    await user.click(screen.getByRole('button', { name: /^Matrix decode/ }));
+
+    expect(onChange).toHaveBeenNthCalledWith(1, { layout: '5.1' });
+    expect(onChange).toHaveBeenNthCalledWith(2, { preset: 'matrix' });
+  });
+
+  it('swaps the bit depth control for a bitrate control on lossy codecs', () => {
+    const { unmount } = render(
+      <SettingsPanel options={{ ...DEFAULT_OPTIONS }} onChange={vi.fn()} />
+    );
+    expect(screen.getByRole('button', { name: '24-bit' })).toBeInTheDocument();
+    unmount();
+
+    renderPanel({ codec: 'aac' });
+    expect(screen.queryByRole('button', { name: '24-bit' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Target bitrate')).toBeInTheDocument();
+  });
+
+  it('only lists the sample rates the chosen encoder accepts', () => {
+    renderPanel({ codec: 'mp3', layout: 'stereo', sampleRate: 48000 });
+
+    const select = screen.getByLabelText('Sample rate') as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      '44.1 kHz',
+      '48 kHz',
+    ]);
+  });
+
+  it('marks encoders that the running FFmpeg build does not provide', () => {
+    renderPanel({}, { availableEncoders: ['pcm_s24le'] });
+
+    expect(screen.getByRole('option', { name: /FLAC.*unavailable/ })).toBeInTheDocument();
+    expect(screen.getByText(/not compiled into this FFmpeg build/i)).toBeInTheDocument();
+  });
+
+  it('hides the upmix engine when the target is stereo', () => {
+    renderPanel({ layout: 'stereo' });
+    expect(screen.queryByText('Upmix engine')).not.toBeInTheDocument();
+  });
+
+  it('reveals the spatial controls on demand', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(screen.queryByLabelText('LFE crossover')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Spatial fine-tuning/ }));
+    expect(screen.getByLabelText('LFE crossover')).toBeInTheDocument();
+  });
+
+  it('offers preview lengths and explains what the current one does', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel();
+
+    expect(screen.getByText('Encodes each file end to end.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '30s' }));
+    expect(onChange).toHaveBeenCalledWith({ previewSeconds: 30 });
+  });
+
+  it('describes an active preview limit', () => {
+    renderPanel({ previewSeconds: 15 });
+    expect(
+      screen.getByText(/Encodes only the first 15 seconds/)
+    ).toBeInTheDocument();
+  });
+
+  it('estimates the output size once durations are known', () => {
+    renderPanel({}, { totalDurationSeconds: 120 });
+    expect(screen.getByText('Estimated output')).toBeInTheDocument();
+  });
+});
