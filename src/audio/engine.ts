@@ -2,9 +2,12 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
 import { ProcessingOptions } from '../types/audio';
 import { buildOutputFilename, CODECS } from './codecs';
+import { SourceProbe } from './analyze';
 import {
   buildFFmpegArgs,
+  parseDurationFromLog,
   parseEncoderList,
+  parseSourceStream,
   parseTimeFromLog,
   simplifyOptions,
 } from './command';
@@ -67,6 +70,9 @@ export class EncodeError extends Error {
 
 const MAX_LOG_LINES = 400;
 
+/** Enough of a container for FFmpeg to print Duration without copying the whole track. */
+const PROBE_PREFIX_BYTES = 8 * 1024 * 1024;
+
 class AudioEngine {
   private ffmpeg: FFmpeg | null = null;
   private loadPromise: Promise<FFmpeg> | null = null;
@@ -76,6 +82,7 @@ class AudioEngine {
   private activeLogHandler: ((line: string) => void) | null = null;
   private cancelled = false;
   private running = false;
+  private probing = false;
 
   subscribe(listener: (info: EngineInfo) => void): () => void {
     this.listeners.add(listener);
@@ -174,6 +181,61 @@ class AudioEngine {
     }
   }
 
+  /**
+   * Cheap `ffmpeg -i` metadata read. Ordinary non-zero exit codes are expected
+   * (no output file) and must not reload the core. Skips itself while a render
+   * is running so it cannot interleave `exec` with an encode.
+   */
+  async probe(file: File): Promise<SourceProbe | null> {
+    if (this.running || this.probing) return null;
+    if (this.info.state !== 'ready' && !this.ffmpeg && !this.loadPromise) return null;
+
+    let ffmpeg: FFmpeg;
+    try {
+      ffmpeg = await this.load();
+    } catch {
+      return null;
+    }
+
+    if (this.running) return null;
+    this.probing = true;
+
+    const inputName = `probe_${Date.now()}${extensionOf(file.name)}`;
+    const captured: string[] = [];
+    const previous = this.activeLogHandler;
+    this.activeLogHandler = (line) => captured.push(line);
+
+    try {
+      const prefix = new Uint8Array(
+        await file.slice(0, Math.min(file.size, PROBE_PREFIX_BYTES)).arrayBuffer()
+      );
+      await ffmpeg.writeFile(inputName, prefix);
+
+      try {
+        await ffmpeg.exec(['-hide_banner', '-i', inputName]);
+      } catch {
+        // `-i` with no output exits non-zero; the banner is still in the logs.
+      }
+
+      await ffmpeg.deleteFile(inputName).catch(() => undefined);
+
+      let durationSeconds: number | null = null;
+      let stream = null as SourceProbe['stream'];
+      for (const line of captured) {
+        durationSeconds ??= parseDurationFromLog(line);
+        stream ??= parseSourceStream(line);
+      }
+
+      if (durationSeconds == null && stream == null) return null;
+      return { durationSeconds, stream };
+    } catch {
+      return null;
+    } finally {
+      this.activeLogHandler = previous;
+      this.probing = false;
+    }
+  }
+
   private dispose(): void {
     try {
       this.ffmpeg?.terminate();
@@ -196,6 +258,10 @@ class AudioEngine {
     options: ProcessingOptions,
     { durationSeconds, onProgress, onLog }: RunOptions = {}
   ): Promise<RunResult> {
+    while (this.probing) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
     const ffmpeg = await this.load();
     const startedAt = performance.now();
 
@@ -290,3 +356,25 @@ function extensionOf(filename: string): string {
 }
 
 export const audioEngine = new AudioEngine();
+
+/** `requestIdleCallback` with a timeout fallback for browsers that lack it. */
+export function scheduleIdleWork(work: () => void, timeoutMs = 1500): () => void {
+  const idle = globalThis.requestIdleCallback;
+  if (typeof idle === 'function') {
+    const id = idle(() => work(), { timeout: timeoutMs });
+    return () => globalThis.cancelIdleCallback(id);
+  }
+
+  const id = globalThis.setTimeout(work, 0);
+  return () => globalThis.clearTimeout(id);
+}
+
+/**
+ * Fetch and probe the FFmpeg core after first paint so the first add / Process
+ * is not a cold 32 MB WASM download. Failures stay on EngineBadge.
+ */
+export function warmEngineWhenIdle(engine: { load: () => Promise<unknown> } = audioEngine): () => void {
+  return scheduleIdleWork(() => {
+    void engine.load().catch(() => undefined);
+  });
+}

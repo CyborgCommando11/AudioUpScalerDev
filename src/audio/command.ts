@@ -181,15 +181,28 @@ export function simplifyOptions(options: ProcessingOptions): ProcessingOptions {
   return options.preset === 'cinematic' ? { ...options, preset: 'matrix' } : options;
 }
 
-const TIME_PATTERN = /time=\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const CLOCK_PATTERN = /(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
+const TIME_PATTERN = new RegExp(`time=\\s*${CLOCK_PATTERN.source}`);
+const DURATION_PATTERN = new RegExp(`Duration:\\s*${CLOCK_PATTERN.source}`);
+
+function parseClock(hours: string, minutes: string, seconds: string): number | null {
+  const value = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return Number.isFinite(value) ? value : null;
+}
 
 /** Reads the `time=HH:MM:SS.ms` marker FFmpeg prints on its progress lines. */
 export function parseTimeFromLog(line: string): number | null {
   const match = TIME_PATTERN.exec(line);
   if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
+}
 
-  const [, hours, minutes, seconds] = match;
-  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+/** Reads `Duration: HH:MM:SS.ms` from FFmpeg's input probe / banner. */
+export function parseDurationFromLog(line: string): number | null {
+  if (/Duration:\s*N\/A/i.test(line)) return null;
+  const match = DURATION_PATTERN.exec(line);
+  if (!match) return null;
+  return parseClock(match[1], match[2], match[3]);
 }
 
 const STREAM_PATTERN =

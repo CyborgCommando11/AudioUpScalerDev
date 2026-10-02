@@ -15,7 +15,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { JobCard } from './components/JobCard';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useJobQueue } from './hooks/useJobQueue';
-import { audioEngine, EngineInfo } from './audio/engine';
+import { audioEngine, EngineInfo, warmEngineWhenIdle } from './audio/engine';
 import {
   autoRepairOptions,
   CODECS,
@@ -97,6 +97,7 @@ function App() {
   const queue = useJobQueue({ options, onCompleted: recordHistory });
 
   useEffect(() => audioEngine.subscribe(setEngineInfo), []);
+  useEffect(() => warmEngineWhenIdle(), []);
   useEffect(() => void refreshHistory(), [refreshHistory]);
   useEffect(() => saveSettings(options), [options]);
 
@@ -238,8 +239,8 @@ function App() {
                 <Sparkles className="h-8 w-8 text-slate-600" />
                 <h2 className="text-lg font-semibold text-slate-300">The queue is empty</h2>
                 <p className="max-w-md text-sm leading-relaxed text-slate-500">
-                  Add one or more tracks to build a batch. Every file is decoded, upmixed and
-                  re-encoded locally with FFmpeg compiled to WebAssembly.
+                  Add one or more tracks to build a batch. Queued files survive a refresh.
+                  Every file is upmixed and re-encoded locally with FFmpeg compiled to WebAssembly.
                 </p>
               </section>
             ) : (
