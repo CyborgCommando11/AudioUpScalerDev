@@ -5,6 +5,7 @@ import {
   ProcessingOptions,
   UpmixPresetId,
 } from '../types/audio';
+import { EQ_FILTER, hasEqualizerFilter } from './eq';
 
 export interface CodecSpec {
   id: CodecId;
@@ -52,7 +53,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     encoder: 'flac',
     extension: '.flac',
     mimeType: 'audio/flac',
-    layouts: ['stereo', '5.1', '7.1'],
+    layouts: ['stereo', '4.0', '5.0', '5.1', '7.1'],
     sampleRates: null,
     bitDepths: [16, 24],
     bitratesKbps: null,
@@ -67,7 +68,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     extension: '.m4a',
     mimeType: 'audio/mp4',
     // The ffmpeg ALAC encoder only advertises mono/stereo/3.0/4.0/5.0/5.1/6.1/7.1(wide).
-    layouts: ['stereo', '5.1'],
+    layouts: ['stereo', '4.0', '5.0', '5.1'],
     sampleRates: null,
     bitDepths: [16, 24],
     bitratesKbps: null,
@@ -81,7 +82,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     encoder: 'pcm_s24le',
     extension: '.wav',
     mimeType: 'audio/wav',
-    layouts: ['stereo', '5.1', '7.1'],
+    layouts: ['stereo', '4.0', '5.0', '5.1', '7.1'],
     sampleRates: null,
     bitDepths: [16, 24, 32],
     bitratesKbps: null,
@@ -95,7 +96,7 @@ export const CODECS: Record<CodecId, CodecSpec> = {
     encoder: 'aac',
     extension: '.m4a',
     mimeType: 'audio/mp4',
-    layouts: ['stereo', '5.1', '7.1'],
+    layouts: ['stereo', '4.0', '5.0', '5.1', '7.1'],
     sampleRates: [44100, 48000, 88200, 96000],
     bitDepths: null,
     bitratesKbps: [128, 192, 256, 320, 512, 768],
@@ -126,6 +127,20 @@ export const LAYOUTS: Record<LayoutId, LayoutSpec> = {
     ffmpegLayout: 'stereo',
     channelNames: ['FL', 'FR'],
   },
+  '4.0': {
+    id: '4.0',
+    label: '4.0 Surround',
+    channels: 4,
+    ffmpegLayout: '4.0',
+    channelNames: ['FL', 'FR', 'FC', 'BC'],
+  },
+  '5.0': {
+    id: '5.0',
+    label: '5.0 Surround',
+    channels: 5,
+    ffmpegLayout: '5.0',
+    channelNames: ['FL', 'FR', 'FC', 'BL', 'BR'],
+  },
   '5.1': {
     id: '5.1',
     label: '5.1 Surround',
@@ -142,33 +157,121 @@ export const LAYOUTS: Record<LayoutId, LayoutSpec> = {
   },
 };
 
-export const LAYOUT_ORDER: LayoutId[] = ['stereo', '5.1', '7.1'];
+export const LAYOUT_ORDER: LayoutId[] = ['stereo', '4.0', '5.0', '5.1', '7.1'];
+
+export function layoutHasLfe(layout: LayoutId): boolean {
+  return layout === '5.1' || layout === '7.1';
+}
+
+export function layoutHasSides(layout: LayoutId): boolean {
+  return layout === '7.1';
+}
+
+export function layoutHasRears(layout: LayoutId): boolean {
+  return layout === '5.0' || layout === '5.1' || layout === '7.1';
+}
+
+export function layoutHasBackCenter(layout: LayoutId): boolean {
+  return layout === '4.0';
+}
 
 export const UPMIX_PRESETS: Record<UpmixPresetId, UpmixPresetSpec> = {
   direct: {
     id: 'direct',
     label: 'Direct copy',
     description:
-      'Copies the front pair into every surround channel. Loud and wide, but fully correlated.',
+      'This engine uses a front-pair copy into every surround. Loud and wide, but fully correlated, with a silent LFE.',
     usesAdvancedControls: false,
   },
   matrix: {
     id: 'matrix',
     label: 'Matrix decode',
     description:
-      'Derives a centre from the mid signal and surrounds from the stereo difference in a single pan matrix.',
-    usesAdvancedControls: false,
+      'This engine uses a single pan matrix for width, extract, levels and polarity. Delay, crossovers and echo stay on branched graphs.',
+    usesAdvancedControls: true,
   },
   cinematic: {
     id: 'cinematic',
     label: 'Cinematic',
     description:
-      'Matrix decode plus an LFE crossover and decorrelating delays on the rear and side pairs.',
+      'This engine uses the full mix desk: independent delays, crossovers, front high-pass, LFE slope and surround echo.',
+    usesAdvancedControls: true,
+  },
+  dialogue: {
+    id: 'dialogue',
+    label: 'Dialogue / Night',
+    description:
+      'This engine uses a hotter centre, ducked surrounds, a stronger LFE low-pass and light compression on FC.',
+    usesAdvancedControls: true,
+  },
+  music: {
+    id: 'music',
+    label: 'Music / Concert',
+    description:
+      'This engine uses a weaker centre, wider fronts, hall echo on the surrounds and little LFE.',
+    usesAdvancedControls: true,
+  },
+  ambient: {
+    id: 'ambient',
+    label: 'Decorrelated ambient',
+    description:
+      'This engine uses a small L/R Haas delay plus mild phasing and echo so the surrounds do not collapse in a room.',
+    usesAdvancedControls: true,
+  },
+  bassDirect: {
+    id: 'bassDirect',
+    label: 'Bass-managed Direct',
+    description:
+      'This engine uses a Direct front-pair copy but writes a real LFE through the crossover instead of silence.',
+    usesAdvancedControls: true,
+  },
+  itu: {
+    id: 'itu',
+    label: 'Downmix-safe',
+    description:
+      'This engine uses in-phase coefficients that fold back to stereo without combing. No delays or polarity tricks.',
+    usesAdvancedControls: true,
+  },
+  passthrough: {
+    id: 'passthrough',
+    label: 'Passthrough remix',
+    description:
+      'This engine uses the source surround field as-is: it skips the stereo fold when the input is already 5.1 or 7.1.',
+    usesAdvancedControls: false,
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom',
+    description:
+      'This engine uses the cinematic graph with every spatial control unlocked for a user-owned mix.',
     usesAdvancedControls: true,
   },
 };
 
-export const UPMIX_PRESET_ORDER: UpmixPresetId[] = ['direct', 'matrix', 'cinematic'];
+export const UPMIX_PRESET_ORDER: UpmixPresetId[] = [
+  'direct',
+  'matrix',
+  'cinematic',
+  'dialogue',
+  'music',
+  'ambient',
+  'bassDirect',
+  'itu',
+  'passthrough',
+  'custom',
+];
+
+export function isCodecId(value: unknown): value is CodecId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CODECS, value);
+}
+
+export function isLayoutId(value: unknown): value is LayoutId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(LAYOUTS, value);
+}
+
+export function isUpmixPresetId(value: unknown): value is UpmixPresetId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(UPMIX_PRESETS, value);
+}
 
 export const PREVIEW_LENGTHS = [0, 15, 30, 60] as const;
 
@@ -185,8 +288,34 @@ export const DEFAULT_OPTIONS: ProcessingOptions = {
   surroundLevel: 0.6,
   centerLevel: 0.7,
   lfeLevel: 0.8,
+  frontWidth: 1,
+  centerExtract: 0,
+  rearLevel: 0.6,
+  sideLevel: 0.6,
+  rearDelayMs: 18,
+  sideDelayMs: 9,
+  surroundHpfHz: 110,
+  surroundLpfHz: 0,
+  frontHpfHz: 0,
+  surroundPhaseInvert: false,
+  surroundEchoMix: 0.88,
+  surroundEchoMs: 0,
+  surroundEchoDecay: 0.4,
+  lfeSlope: 12,
+  spatialSnapshotId: 'film',
   normalize: false,
   targetLufs: -14,
+  eqEnabled: false,
+  eqLowHz: 80,
+  eqLowDb: 0,
+  eqLowQ: 0.7,
+  eqMidHz: 1000,
+  eqMidDb: 0,
+  eqMidQ: 1,
+  eqHighHz: 8000,
+  eqHighDb: 0,
+  eqHighQ: 0.7,
+  eqCurve: null,
 };
 
 /**
@@ -230,7 +359,8 @@ function bestFit(values: readonly number[], target: number): number {
 
 export function validateOptions(
   options: ProcessingOptions,
-  availableEncoders?: string[] | null
+  availableEncoders?: string[] | null,
+  availableFilters?: string[] | null
 ): OptionIssue[] {
   const codec = CODECS[options.codec];
   const issues: OptionIssue[] = [];
@@ -307,18 +437,41 @@ export function validateOptions(
     });
   }
 
+  if (
+    !layoutHasLfe(options.layout) &&
+    options.layout !== 'stereo' &&
+    options.preset === 'bassDirect'
+  ) {
+    issues.push({
+      level: 'warning',
+      field: 'preset',
+      message: `${LAYOUTS[options.layout].label} has no LFE channel, so Bass-managed Direct cannot write a sub feed.`,
+    });
+  }
+
+  if (options.eqEnabled && availableFilters && !hasEqualizerFilter(availableFilters)) {
+    issues.push({
+      level: 'error',
+      field: 'eqEnabled',
+      message: `This FFmpeg build does not include the ${EQ_FILTER} filter, so the house curve cannot run.`,
+      fix: { eqEnabled: false },
+      fixLabel: 'Turn EQ off',
+    });
+  }
+
   return issues;
 }
 
 /** Applies every available fix so the options become encodable. */
 export function autoRepairOptions(
   options: ProcessingOptions,
-  availableEncoders?: string[] | null
+  availableEncoders?: string[] | null,
+  availableFilters?: string[] | null
 ): ProcessingOptions {
   let repaired = { ...options };
 
   for (let pass = 0; pass < 5; pass += 1) {
-    const errors = validateOptions(repaired, availableEncoders).filter(
+    const errors = validateOptions(repaired, availableEncoders, availableFilters).filter(
       (issue) => issue.level === 'error' && issue.fix
     );
     if (errors.length === 0) break;

@@ -1,3 +1,5 @@
+import { canPersistRenderBytes } from './memoryPolicy';
+
 export interface RenderMetadata {
   id: string;
   filename: string;
@@ -14,6 +16,8 @@ export interface RenderInput {
   id: string;
   filename: string;
   blob: Blob;
+  /** Exact output buffer when already available, avoiding a Blob-to-buffer copy. */
+  data?: ArrayBuffer;
   createdAt?: number;
 }
 
@@ -33,12 +37,15 @@ const STORE = 'renders';
 /** Roughly a dozen high resolution surround renders. */
 export const DEFAULT_RENDER_BUDGET_BYTES = 512 * 1024 * 1024;
 
+export const LARGE_RENDER_SESSION_NOTICE =
+  'Large render available this session; download it before closing this tab.';
+
 /**
  * Ids to drop so the stored renders fit the budget, oldest first. The newest
  * render is always kept, even on its own it exceeds the budget.
  */
 export function selectEvictions(
-  records: RenderMetadata[],
+  records: Array<{ id: string; bytes: number; createdAt: number }>,
   maxBytes = DEFAULT_RENDER_BUDGET_BYTES
 ): string[] {
   const newestFirst = [...records].sort((a, b) => b.createdAt - a.createdAt);
@@ -114,14 +121,22 @@ export class RenderStore {
     }
   }
 
-  async put({ id, filename, blob, createdAt = Date.now() }: RenderInput): Promise<boolean> {
+  async put({
+    id,
+    filename,
+    blob,
+    data,
+    createdAt = Date.now(),
+  }: RenderInput): Promise<boolean> {
+    if (!canPersistRenderBytes(blob.size)) return false;
+
     const row: RenderRow = {
       id,
       filename,
       mimeType: blob.type,
       bytes: blob.size,
       createdAt,
-      data: await blob.arrayBuffer(),
+      data: data ?? (await blob.arrayBuffer()),
     };
 
     const stored = await this.transact('readwrite', async (store) => {

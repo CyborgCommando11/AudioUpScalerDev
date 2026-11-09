@@ -15,6 +15,7 @@ function makeJob(patch: Partial<Job> = {}): Job {
     progress: 0,
     message: 'Waiting in queue',
     options: { ...DEFAULT_OPTIONS },
+    queueUseId: 'use-job-1',
     ...patch,
   };
 }
@@ -24,7 +25,7 @@ function renderCard(job: Job) {
   const onDownload = vi.fn();
   const onRetry = vi.fn();
 
-  render(<JobCard job={job} onRemove={onRemove} onDownload={onDownload} onRetry={onRetry} />);
+  render(<JobCard job={job} onRemove={onRemove} onDownload={onDownload} onRetry={onRetry} downloadLocked={false} />);
   return { onRemove, onDownload, onRetry };
 }
 
@@ -101,8 +102,186 @@ describe('JobCard', () => {
     const user = userEvent.setup();
     const { onDownload } = renderCard(completedJob());
 
-    await user.click(screen.getByRole('button', { name: /Download/ }));
+    await user.click(screen.getByRole('button', { name: /Download locally/ }));
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Download locked until that file is paid', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    const onPay = vi.fn();
+    render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked
+        onPay={onPay}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Download locked/ })).toBeDisabled();
+    expect(screen.getByText(/This is a free preview/)).toBeInTheDocument();
+    const lockedCloud = screen.getByRole('button', { name: /Save to my cloud/ });
+    expect(lockedCloud).toBeDisabled();
+    expect(lockedCloud).toHaveAttribute('aria-describedby', 'job-1-entitlement');
+    expect(screen.getByRole('button', { name: /^Pay to download$/ })).toHaveAttribute(
+      'aria-describedby',
+      'job-1-entitlement'
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Pay to download$/ }));
+    expect(onPay).toHaveBeenCalledTimes(1);
+    expect(onDownload).not.toHaveBeenCalled();
+  });
+
+  it('unlocks Download after a per-file grant', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    const onDevUnlock = vi.fn();
+    const { rerender } = render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked
+        onDevUnlock={onDevUnlock}
+        devUnlockEnabled
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Unlock this file \(dev\)/ }));
+    expect(onDevUnlock).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Download locally/ }));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Save to my cloud and Both on a paid full render', async () => {
+    const user = userEvent.setup();
+    const onSaveToCloud = vi.fn();
+    const onDownloadAndCloud = vi.fn();
+    const onDownload = vi.fn();
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 0 } })}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+        cloudLocked={false}
+        cloudStatus="idle"
+        onSaveToCloud={onSaveToCloud}
+        onDownloadAndCloud={onDownloadAndCloud}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Save to my cloud$/ }));
+    expect(onSaveToCloud).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: /^Both$/ }));
+    expect(onDownloadAndCloud).toHaveBeenCalledTimes(1);
+    expect(onDownload).not.toHaveBeenCalled();
+  });
+
+  it('keeps Save to my cloud locked on a paid preview until the full encode', () => {
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 30 } })}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        downloadLocked={false}
+        needsFullEncode
+        onEncodeFull={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('cloud-preview-locked')).toBeDisabled();
+    expect(screen.getByTestId('encode-full')).toBeInTheDocument();
+  });
+
+  it('shows no lock and no payment copy when payments are disabled', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    render(
+      <JobCard
+        job={completedJob({ options: { ...DEFAULT_OPTIONS, previewSeconds: 0 } })}
+        onRemove={vi.fn()}
+        onDownload={onDownload}
+        onRetry={vi.fn()}
+        onSaveToCloud={vi.fn()}
+        onPay={vi.fn()}
+        downloadLocked={false}
+        cloudLocked={false}
+        cloudStatus="idle"
+        paymentsEnabled={false}
+      />
+    );
+
+    expect(screen.queryByTestId('download-locked')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cloud-locked')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Pay to download$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/free preview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/paid/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('save-to-cloud')).toHaveAttribute(
+      'title',
+      'Uploads audio you chose to store. Nothing uploads until you press this.'
+    );
+    expect(screen.getByTestId('cloud-sync-status')).toHaveTextContent(
+      /nothing leaves the tab until you press Save/
+    );
+
+    await user.click(screen.getByTestId('download-ready'));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers channel stems for a completed surround render', async () => {
+    const user = userEvent.setup();
+    const onExportStems = vi.fn();
+    render(
+      <JobCard
+        job={completedJob()}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        onExportStems={onExportStems}
+        downloadLocked={false}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Stems$/ }));
+    expect(onExportStems).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a queued job use a different engine than the batch', async () => {
+    const user = userEvent.setup();
+    const onOverride = vi.fn();
+    render(
+      <JobCard
+        job={makeJob()}
+        onRemove={vi.fn()}
+        onDownload={vi.fn()}
+        onRetry={vi.fn()}
+        onOverride={onOverride}
+        batchOptions={DEFAULT_OPTIONS}
+      />
+    );
+
+    expect(screen.getByText(/Uses the batch render settings/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Engine for track.mp3'), 'dialogue');
+    expect(onOverride).toHaveBeenCalledWith('job-1', { preset: 'dialogue' });
   });
 
   it('lets a failed job go back into the queue', async () => {
@@ -131,6 +310,43 @@ describe('JobCard', () => {
     expect(screen.queryByRole('button', { name: /Return to queue/ })).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
     expect(screen.getByText('Rendering channels')).toBeInTheDocument();
+  });
+
+  it('shows Finalizing output instead of a frozen render label at 100%', () => {
+    renderCard(makeJob({ status: 'processing', progress: 100, message: 'Finalizing output' }));
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByText('Finalizing output')).toBeInTheDocument();
+    expect(screen.queryByText('Rendering channels')).not.toBeInTheDocument();
+  });
+
+  it('explains when a completed large render has no channel meter', () => {
+    renderCard(
+      completedJob({
+        notice:
+          'Channel meter skipped for this large render to protect browser memory. The complete file is still available.',
+        result: {
+          ...completedJob().result!,
+          channelPeaks: [],
+        },
+      })
+    );
+
+    expect(screen.getByText(/Channel meter skipped for this large render/)).toBeInTheDocument();
+    expect(screen.queryByText('Channel peaks')).not.toBeInTheDocument();
+    expect(screen.getByTestId('download-ready')).toBeInTheDocument();
+  });
+
+  it('shows a large-file notice while the job stays queued', () => {
+    renderCard(
+      makeJob({
+        notice: 'Waveform skipped — this file is too large to decode safely in the tab.',
+      })
+    );
+
+    expect(
+      screen.getByText(/Waveform skipped — this file is too large to decode safely in the tab/)
+    ).toBeInTheDocument();
   });
 
   it('removes a job on request', async () => {
