@@ -11,7 +11,8 @@ export function formatBytes(bytes: number, fractionDigits = 1): string {
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
 
-  const total = Math.floor(seconds);
+  // Correct sub-millisecond decoder drift at a whole-second boundary.
+  const total = Math.floor(seconds + 0.001);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const secs = total % 60;
@@ -63,3 +64,4 @@ export function formatRelativeTime(isoDate: string, now = Date.now()): string {
 
   return new Date(timestamp).toLocaleDateString();
 }
+

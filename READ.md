@@ -1,16 +1,12 @@
-# AudioUpScaler · correction plan
+# AudioUpScaler · review 02
 
-Reviewed 14 December 2026 · main source 539f54164a2abe94e797547d32f0f1a019a71728
+## Corrections
+- The setup script checks both local core files byte for byte, replaces corrupt copies and fails the build when required dependencies cannot be read.
+- Remote fallback requires VITE_ALLOW_CORE_CDN=true at build time and an online browser. Default builds report missing local assets. The app does not need Supabase for this test.
+- The browser reported an eight-second fixture as 0:07. A one-millisecond tolerance before flooring the displayed duration fixes this boundary. The render path is unchanged.
 
-## Verified
-The browser build processed an eight-second synthetic stereo WAV with local FFmpeg WebAssembly. Desktop and mobile Chromium viewports produced byte-identical FLAC files. ffprobe reported eight channels, 7.1 layout, 96 kHz, 24 bits and 8.000 seconds. This verifies the format, not perceived quality or spatial accuracy.
+## Verification
+The web build passed. A deliberately modified same-size WASM copy was repaired. Blocking the local WASM produced the offline recovery message without external requests. The queue now displays 0:08. Desktop and mobile browser outputs were checked with ffprobe and SHA-256.
 
-## P1 · Detect missing offline assets
-Source review found that scripts/setup-ffmpeg-core.mjs warns when setup fails and src/audio/engine.ts can fall back to a CDN. The tested build included both local files and succeeded. A future release could silently lose offline support.
-
-- Require both core files in the production artifact and validate their version or checksums.
-- In offline mode, report missing files directly. Preserve explicit online fallback as a separate choice.
-- Test a normal build with external requests blocked, then remove the local WASM from a disposable copy and verify an actionable error.
-
-## P2 · Channel validation
-Add left-only, right-only, center and low-frequency fixtures. Measure per-channel peaks and timing against documented matrix expectations for each engine. Test an actual mobile browser before claiming device validation.
+## Next
+Use isolated channel and phase fixtures to verify routing. Confirm actual playback on a physical mobile device before claiming device support. This source set covers the browser build, not the repository test suite.

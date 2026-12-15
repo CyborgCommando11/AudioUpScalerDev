@@ -13,7 +13,7 @@ const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/';
 
 /**
  * Core files are copied into `public/ffmpeg` by `scripts/setup-ffmpeg-core.mjs`
- * so the app works offline; the CDN is only a fallback.
+ * so the app works offline; the CDN requires VITE_ALLOW_CORE_CDN=true.
  */
 function localCoreBase(): string {
   return new URL(`${import.meta.env.BASE_URL ?? '/'}ffmpeg/`, window.location.href).href;
@@ -111,6 +111,7 @@ class AudioEngine {
       try {
         ffmpeg = await this.createInstance(localCoreBase());
       } catch (localError) {
+        if (import.meta.env.VITE_ALLOW_CORE_CDN !== "true" || !navigator.onLine) throw new Error("Local FFmpeg core unavailable. Reinstall dependencies and rebuild the offline assets.");
         try {
           ffmpeg = await this.createInstance(CDN_BASE);
           source = 'cdn';
@@ -290,3 +291,4 @@ function extensionOf(filename: string): string {
 }
 
 export const audioEngine = new AudioEngine();
+
