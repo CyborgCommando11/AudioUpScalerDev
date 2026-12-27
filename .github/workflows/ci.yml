@@ -5,9 +5,6 @@ on:
     branches: [main, Dev]
   pull_request:
 
-permissions:
-  contents: write
-
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -17,26 +14,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
           cache: npm
 
-      # Resolve from the reviewed manifest ranges rather than carrying forward
-      # stale vulnerable resolutions from the previous lockfile.
-      - name: Regenerate dependency lockfile
-        run: |
-          rm -f package-lock.json
-          npm install --package-lock-only --ignore-scripts
-          npm audit fix --package-lock-only --ignore-scripts
-          npm audit --audit-level=high
-
-      # The integration tests run the generated FFmpeg argument lists against a
-      # real binary; without it those tests skip themselves.
+      # The integration tests run generated FFmpeg arguments against a real
+      # binary; without it those tests skip themselves.
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - run: npm ci
 
-      # Preserve the complete advisory graph for triage.
+      # Preserve the complete advisory graph for review.
       - name: Capture npm audit report
         if: always()
         run: npm audit --json > npm-audit.json || true
@@ -50,6 +38,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - run: npm audit --audit-level=high
+
       - run: npm run typecheck
 
       - run: npm run lint
@@ -57,18 +47,3 @@ jobs:
       - run: npm run test
 
       - run: npm run build
-
-      # Commit the generated lockfile only after dependency audit and all
-      # regression checks pass on Dev.
-      - name: Commit verified dependency lockfile
-        if: github.ref == 'refs/heads/Dev' && github.event_name == 'push'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          if git diff --cached --quiet; then
-            echo "Lockfile is already current."
-          else
-            git commit -m "chore: regenerate dependency lockfile"
-            git push origin HEAD:Dev
-          fi
