@@ -5,6 +5,9 @@ on:
     branches: [main, Dev]
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -14,8 +17,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+
+      # Regenerate the lockfile from reviewed manifest ranges on the runner,
+      # where registry access is available. The lockfile is committed only
+      # after the complete verification suite passes.
+      - name: Regenerate dependency lockfile
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts || true
 
       # The integration tests run the generated FFmpeg argument lists against a
       # real binary; without it those tests skip themselves.
@@ -46,3 +57,19 @@ jobs:
       - run: npm run test
 
       - run: npm run build
+
+      # Temporary P4 bootstrap: commit the generated lockfile only after all
+      # verification steps pass. GITHUB_TOKEN pushes do not recursively trigger
+      # another Actions run. This step is removed in the P4 cleanup commit.
+      - name: Commit verified dependency lockfile
+        if: github.ref == 'refs/heads/Dev' && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "Lockfile is already current."
+          else
+            git commit -m "chore: regenerate dependency lockfile"
+            git push origin HEAD:Dev
+          fi
