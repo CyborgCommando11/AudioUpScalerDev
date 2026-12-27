@@ -1,53 +1,55 @@
 #!/usr/bin/env node
 /**
- * Copies the ffmpeg.wasm ESM core out of node_modules and into `public/ffmpeg`
- * so the app can serve it from its own origin instead of a CDN.
- *
- * The app still falls back to unpkg at runtime, so a missing core here only
- * means the first load needs the network.
+ * Copies the pinned ffmpeg.wasm ESM core into public/ffmpeg.
+ * Build and development startup fail closed if either required asset is absent.
  */
-import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const sourceDir = join(projectRoot, 'node_modules', '@ffmpeg', 'core', 'dist', 'esm');
-const targetDir = join(projectRoot, 'public', 'ffmpeg');
 const files = ['ffmpeg-core.js', 'ffmpeg-core.wasm'];
 
-async function exists(path) {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function main() {
-  if (!(await exists(sourceDir))) {
-    console.warn('[ffmpeg-core] @ffmpeg/core is not installed; the app will load the core from unpkg.');
-    return;
-  }
-
-  await mkdir(targetDir, { recursive: true });
+export async function setupFfmpegCore(root = projectRoot) {
+  const source = join(root, 'node_modules', '@ffmpeg', 'core', 'dist', 'esm');
+  const target = join(root, 'public', 'ffmpeg');
+  const staged = [];
 
   for (const file of files) {
-    const source = join(sourceDir, file);
-    const target = join(targetDir, file);
+    const path = join(source, file);
+    let info;
+    try {
+      info = await stat(path);
+    } catch {
+      throw new Error(`Required local FFmpeg asset is missing: ${path}. Install dependencies before starting or building.`);
+    }
+    if (!info.isFile() || info.size === 0) {
+      throw new Error(`Required local FFmpeg asset is empty or not a file: ${path}`);
+    }
+  }
 
-    const [sourceStat, targetStat] = await Promise.all([
-      stat(source),
-      exists(target).then((found) => (found ? stat(target) : null)),
-    ]);
-
-    if (targetStat && targetStat.size === sourceStat.size) continue;
-
-    await copyFile(source, target);
-    console.log(`[ffmpeg-core] copied ${file} (${(sourceStat.size / 1024 / 1024).toFixed(1)} MB)`);
+  await mkdir(target, { recursive: true });
+  try {
+    for (const file of files) {
+      const from = join(source, file);
+      const temporary = join(target, `${file}.tmp-${process.pid}`);
+      await copyFile(from, temporary);
+      staged.push({ temporary, destination: join(target, file) });
+    }
+    for (const item of staged) await rename(item.temporary, item.destination);
+  } catch (error) {
+    await Promise.all(staged.map(({ temporary }) => rm(temporary, { force: true })));
+    throw error;
+  }
+  for (const file of files) {
+    const info = await stat(join(target, file));
+    console.log(`[ffmpeg-core] installed ${file} (${(info.size / 1024 / 1024).toFixed(1)} MB)`);
   }
 }
 
-main().catch((error) => {
-  console.warn(`[ffmpeg-core] setup skipped: ${error.message}`);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  setupFfmpegCore().catch((error) => {
+    console.error(`[ffmpeg-core] setup failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

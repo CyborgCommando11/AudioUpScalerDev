@@ -5,7 +5,7 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 ## Features
 
 - **Surround upmixing** from any stereo or mono source to 5.1 or 7.1, with three upmix engines that trade simplicity for spatial realism.
-- **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC, Opus and MP3.
+- **High resolution re-encoding** up to 192 kHz / 32-bit across FLAC, ALAC, WAV, AAC and MP3.
 - **Batch queue** with drag and drop, per-file progress, cancellation, and a download-all action.
 - **A/B preview player** that switches between the original and the render without losing the playhead, drawn over a waveform generated from the decoded audio.
 - **Per-channel meter** showing the peak level of every rendered channel, which is the clearest evidence that a surround field was synthesised rather than copied — the centre sits below the fronts and the low-passed LFE sits well below both.
@@ -16,7 +16,7 @@ Upmix stereo tracks to 5.1 or 7.1 surround and re-encode them to high resolution
 - **Format validation with one-click fixes**: incompatible combinations (ALAC at 7.1, 192 kHz AAC, surround MP3) are caught before encoding starts and can be repaired from the warning itself.
 - **Loudness normalisation** to an EBU R128 target between -24 and -8 LUFS.
 - **Render history** in Supabase when it is configured, in `localStorage` when it is not, with an automatic fallback if the cloud call fails.
-- **Offline-capable core**: the 32 MB ffmpeg.wasm core is served from the app's own origin, with unpkg as a fallback.
+- **Local FFmpeg core**: the pinned ffmpeg.wasm core is served from the app's own origin. Startup and production builds fail if either core asset is missing; no CDN fallback is used.
 
 ## How the upmix works
 
@@ -56,7 +56,7 @@ Centre level, surround level, LFE level, crossover frequency and surround delay 
 | AAC | no | 7.1 | up to 96 kHz | 128–768 kbps |
 | MP3 | no | stereo | up to 48 kHz | 128–320 kbps |
 
-Opus is deliberately absent: `libopus` is registered in the ffmpeg.wasm 0.12.6 core but traps with `memory access out of bounds` on any encode, including plain stereo, so offering it would only ever produce a failed render.
+Opus is not offered as an output format in this build. The project does not claim Opus encoding support.
 
 Unsupported combinations are surfaced in the settings panel before the render starts, each with a button that applies the fix.
 
@@ -67,7 +67,7 @@ npm install     # also copies the ffmpeg.wasm core into public/ffmpeg
 npm run dev     # http://localhost:5173
 ```
 
-`npm install` runs `scripts/setup-ffmpeg-core.mjs`, which copies `@ffmpeg/core` out of `node_modules` and into `public/ffmpeg/` so the core is served from the same origin. The directory is gitignored; if it is missing the app falls back to unpkg at runtime.
+`npm install` runs `scripts/setup-ffmpeg-core.mjs`, which copies `@ffmpeg/core` out of `node_modules` and into `public/ffmpeg/` so the core is served from the same origin. The directory is gitignored and populated from the pinned `@ffmpeg/core` package. Setup fails if either required asset is missing; restore dependencies and rerun `npm run setup:ffmpeg` rather than relying on a CDN.
 
 ## Configuration
 
@@ -84,7 +84,7 @@ cp .env.example .env
 
 Without these the app stores history in `localStorage` and shows a "This browser" badge. Apply the SQL in `supabase/migrations/` to create the `processing_history` table and its policies.
 
-Only render metadata is ever sent to Supabase. The audio itself stays on the device, in IndexedDB, and is never uploaded.
+When Supabase is configured and reachable, render metadata is synced to that project. Audio bytes are processed in the browser and are not uploaded by the history integration. Rendered outputs are retained in browser IndexedDB; local history metadata uses localStorage. If Supabase is not configured or a request fails, history falls back to local browser storage.
 
 ## Scripts
 
@@ -95,7 +95,8 @@ Only render metadata is ever sent to Supabase. The audio itself stays on the dev
 | `npm run preview` | Serve the production build |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm run test` | Vitest suite |
+| `npm run test` | Vitest suite plus local FFmpeg setup/hardening contract tests |
+| `npm run test:setup` | Local FFmpeg setup/hardening contract tests only |
 | `npm run test:coverage` | Vitest with V8 coverage |
 | `npm run verify` | typecheck, lint, test and build in sequence |
 | `npm run setup:ffmpeg` | Re-copy the ffmpeg.wasm core into `public/` |
@@ -128,7 +129,7 @@ src/
 npm run test
 ```
 
-The suite covers option validation, filter graph construction, log parsing, waveform maths, the history stores and the settings panel. `src/audio/command.integration.test.ts` goes one step further: when an `ffmpeg` binary is on `PATH` it renders a generated sine sweep through the exact argument lists the app builds and probes the results, so a broken filter graph fails the suite without needing a browser. Those tests skip themselves when FFmpeg is unavailable.
+The Vitest suite covers option validation, filter graph construction, log parsing, waveform maths, the history stores and the settings panel. The Node contract suite also verifies that FFmpeg core setup copies both required assets, fails closed when assets are missing or empty, and that runtime loading and documentation do not introduce a CDN fallback or unsupported output claim. `src/audio/command.integration.test.ts` goes one step further: when an `ffmpeg` binary is on `PATH` it renders a generated sine sweep through the exact argument lists the app builds and probes the results, so a broken filter graph fails the suite without needing a browser. Those tests skip themselves when FFmpeg is unavailable.
 
 ## Browser support and limitations
 

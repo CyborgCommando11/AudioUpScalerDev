@@ -9,11 +9,9 @@ import {
   simplifyOptions,
 } from './command';
 
-const CDN_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/';
-
 /**
  * Core files are copied into `public/ffmpeg` by `scripts/setup-ffmpeg-core.mjs`
- * so the app works offline; the CDN is only a fallback.
+ * so the app loads the pinned core from its own origin. No CDN fallback is used.
  */
 function localCoreBase(): string {
   return new URL(`${import.meta.env.BASE_URL ?? '/'}ffmpeg/`, window.location.href).href;
@@ -30,7 +28,7 @@ export type EngineState = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface EngineInfo {
   state: EngineState;
-  source: 'local' | 'cdn' | null;
+  source: 'local' | null;
   encoders: string[] | null;
   error?: string;
 }
@@ -105,26 +103,14 @@ class AudioEngine {
     this.setInfo({ state: 'loading', error: undefined });
 
     this.loadPromise = (async () => {
-      let ffmpeg: FFmpeg;
-      let source: 'local' | 'cdn' = 'local';
-
-      try {
-        ffmpeg = await this.createInstance(localCoreBase());
-      } catch (localError) {
-        try {
-          ffmpeg = await this.createInstance(CDN_BASE);
-          source = 'cdn';
-        } catch {
-          throw toError(localError, 'Failed to load the FFmpeg core');
-        }
-      }
+      const ffmpeg = await this.createInstance(localCoreBase());
 
       this.ffmpeg = ffmpeg;
 
       // Probed before the engine is announced as ready so a render can never
       // run an `-encoders` command concurrently with an encode.
       const encoders = await this.probeEncoders(ffmpeg);
-      this.setInfo({ state: 'ready', source, encoders });
+      this.setInfo({ state: 'ready', source: 'local', encoders });
 
       return ffmpeg;
     })();
