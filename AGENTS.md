@@ -75,9 +75,13 @@ Vite serves on `http://localhost:5173` by default.
 | `npm run preview` | Preview production build |
 
 ### Environment variables
-The app requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in a `.env` file (gitignored). Without them the Supabase client import throws at startup. For local dev without a real Supabase project, set placeholder values so the app loads — core audio processing is client-side and works without Supabase.
+
+Core audio processing does not require Supabase environment variables. The Supabase client is optional and is used only for optional processing-history metadata sync. Local history remains available when Supabase is not configured or reachable.
 
 ### Known caveats
-- **FFmpeg WASM processing** requires `SharedArrayBuffer`, which needs cross-origin isolation headers (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). The Vite dev server does not set these by default, so in-browser audio processing may hang silently. For full FFmpeg testing, add the COOP/COEP headers to `vite.config.ts` or use a browser with `SharedArrayBuffer` enabled without isolation.
-- **FFmpeg WASM core files** are fetched at runtime from `unpkg.com`. Internet access is required for audio processing.
-- **Supabase** is only used for the processing history feature. The app's UI and file upload work fine with placeholder credentials; only history read/write calls will fail.
+
+- **FFmpeg core and origin policy:** this project pins @ffmpeg/core 0.12.6, the single-threaded core. It does not require SharedArrayBuffer or cross-origin isolation. COOP/COEP headers are required only if deliberately adopting @ffmpeg/core-mt.
+- **FFmpeg WASM core files:** local core assets are copied from the installed npm package into public/ffmpeg during install/build. There is no runtime CDN or unpkg fallback.
+- **Origin headers:** do not add COOP same-origin and COEP require-corp headers without an explicit multi-threaded-core migration and compatibility validation.
+- **Offline behavior:** no service worker, web app manifest, or app-shell cache is present. Do not claim offline-reload capability.
+- **Supabase history sync:** Supabase is optional and serves only processing-history metadata sync. The core audio workflow is client-side and must remain functional without Supabase configuration.
