@@ -110,7 +110,11 @@ export function useJobQueue({ options, onCompleted }: UseJobQueueOptions) {
         },
       });
 
-      const blob = new Blob([result.data], { type: result.mimeType });
+      // Copy into an owned ArrayBuffer so newer TypeScript DOM typings do not
+      // reject Uint8Array<ArrayBufferLike> (which may include SharedArrayBuffer).
+      const outputBytes = new Uint8Array(result.data.byteLength);
+      outputBytes.set(result.data);
+      const blob = new Blob([outputBytes.buffer], { type: result.mimeType });
       const outputAnalysis = await analyseAudio(blob);
 
       const jobResult: JobResult = {
