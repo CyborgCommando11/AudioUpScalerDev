@@ -20,13 +20,14 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Regenerate the lockfile from reviewed manifest ranges on the runner,
-      # where registry access is available. The lockfile is committed only
-      # after the complete verification suite passes.
+      # Resolve from the reviewed manifest ranges rather than carrying forward
+      # stale vulnerable resolutions from the previous lockfile.
       - name: Regenerate dependency lockfile
         run: |
+          rm -f package-lock.json
           npm install --package-lock-only --ignore-scripts
-          npm audit fix --package-lock-only --ignore-scripts || true
+          npm audit fix --package-lock-only --ignore-scripts
+          npm audit --audit-level=high
 
       # The integration tests run the generated FFmpeg argument lists against a
       # real binary; without it those tests skip themselves.
@@ -35,8 +36,7 @@ jobs:
 
       - run: npm ci
 
-      # Preserve the complete advisory graph for triage. This is informational
-      # until direct/transitive findings have been reviewed and prioritized.
+      # Preserve the complete advisory graph for triage.
       - name: Capture npm audit report
         if: always()
         run: npm audit --json > npm-audit.json || true
@@ -58,9 +58,8 @@ jobs:
 
       - run: npm run build
 
-      # Temporary P4 bootstrap: commit the generated lockfile only after all
-      # verification steps pass. GITHUB_TOKEN pushes do not recursively trigger
-      # another Actions run. This step is removed in the P4 cleanup commit.
+      # Commit the generated lockfile only after dependency audit and all
+      # regression checks pass on Dev.
       - name: Commit verified dependency lockfile
         if: github.ref == 'refs/heads/Dev' && github.event_name == 'push'
         run: |
